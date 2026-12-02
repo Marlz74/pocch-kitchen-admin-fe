@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../kitchen-pocch-be"
+		},
+		{
+			"path": "../kitchen-pocch-fe"
+		}
+	],
+	"settings": {}
+}
