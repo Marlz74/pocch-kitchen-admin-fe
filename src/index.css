@@ -17,7 +17,9 @@
   --ink-faint: color-mix(in srgb, var(--ink) 38%, white);
   --border: color-mix(in srgb, var(--ink) 12%, white);
   --border-strong: color-mix(in srgb, var(--ink) 22%, white);
-  --table-head: color-mix(in srgb, var(--ink) 7%, white);
+  /* Soft brand wash — head stronger than whisper-pink zebra. */
+  --table-head: color-mix(in srgb, var(--brand) 9%, white);
+  --table-stripe: color-mix(in srgb, var(--brand) 3%, white);
 
   --danger: #c62828;
   --danger-muted: color-mix(in srgb, var(--danger) 12%, white);
@@ -75,6 +77,7 @@
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
   --color-table-head: var(--table-head);
+  --color-table-stripe: var(--table-stripe);
   --color-danger: var(--danger);
   --color-danger-muted: var(--danger-muted);
   --color-success: var(--success);

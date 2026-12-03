@@ -4,6 +4,9 @@ import { Toaster } from './components/ui'
 import { DashboardPage } from './pages/DashboardPage'
 import { LoginPage } from './pages/LoginPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
+import { RolesPage } from './pages/RolesPage'
+import { UsersImportPage } from './pages/UsersImportPage'
+import { UsersPage } from './pages/UsersPage'
 
 export default function App() {
   return (
@@ -59,30 +62,15 @@ export default function App() {
               />
             }
           />
-          <Route
-            path="/users"
-            element={
-              <PlaceholderPage
-                title="Users"
-                description="Staff directory, registry import, and account status. Job title is profile data — access comes from roles."
-              />
-            }
-          />
-          <Route
-            path="/roles"
-            element={
-              <PlaceholderPage
-                title="Roles"
-                description="Access roles use a display name in the UI and a slug internally (admin, finance, staff, …). Visitor is a counter customer type, not a login role."
-              />
-            }
-          />
+          <Route path="/users" element={<UsersPage />} />
+          <Route path="/users/import" element={<UsersImportPage />} />
+          <Route path="/roles" element={<RolesPage />} />
           <Route
             path="/organisation"
             element={
               <PlaceholderPage
                 title="Organisation"
-                description="Branches, kitchens, delivery locations, and POS terminals."
+                description="Kitchens, delivery locations, and POS terminals."
               />
             }
           />

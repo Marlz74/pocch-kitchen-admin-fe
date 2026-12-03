@@ -15,6 +15,7 @@ export type SelectProps = {
   onChange: (value: string) => void
   className?: string
   placeholder?: string
+  fullWidth?: boolean
 }
 
 export function Select({
@@ -25,6 +26,7 @@ export function Select({
   onChange,
   className,
   placeholder,
+  fullWidth,
 }: SelectProps) {
   const generatedId = useId()
   const selectId = id ?? generatedId
@@ -52,7 +54,7 @@ export function Select({
   }, [])
 
   return (
-    <div ref={rootRef} className={cn('relative', className)}>
+    <div ref={rootRef} className={cn('relative', fullWidth && 'w-full', className)}>
       <label htmlFor={selectId} className="sr-only">
         {label}
       </label>
@@ -65,6 +67,7 @@ export function Select({
         className={cn(
           'inline-flex h-10 min-w-[8.5rem] cursor-pointer items-center justify-between gap-2 rounded-full border bg-surface px-3.5 text-sm text-ink shadow-sm transition-[border-color,box-shadow,transform]',
           'hover:-translate-y-px hover:shadow-md',
+          fullWidth && 'w-full',
           open
             ? 'border-brand shadow-md'
             : 'border-border hover:border-border-strong',

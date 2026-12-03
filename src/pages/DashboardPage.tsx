@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Download, LoaderCircle } from 'lucide-react'
 import { toast } from 'sonner'
+import { DataTable } from '../components/patterns/DataTable'
 import { PageHeader } from '../components/patterns/PageHeader'
 import { Pagination } from '../components/patterns/Pagination'
 import { StatCard } from '../components/patterns/StatCard'
@@ -202,7 +203,7 @@ function rangeDescription(range: DateRangeValue) {
 }
 
 export function DashboardPage() {
-  const { branch, kitchen, kitchenLabel } = useWorkspaceScope()
+  const { kitchen, kitchenLabel } = useWorkspaceScope()
   const [loading, setLoading] = useState(true)
   const [dateRange, setDateRange] = useState<DateRangeValue>({
     preset: 'today',
@@ -217,7 +218,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     setPage(1)
-  }, [branch, kitchen, dateRange])
+  }, [kitchen, dateRange])
 
   const pageOrders = useMemo(() => {
     const start = (page - 1) * PAGE_SIZE
@@ -384,55 +385,59 @@ export function DashboardPage() {
             </section>
           </div>
 
-          <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-md">
-            <div className="border-b border-border px-5 py-4">
+          <DataTable
+            header={
               <h2 className="text-sm font-semibold text-ink">Recent orders</h2>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[40rem] text-left text-sm">
-                <thead className="bg-table-head text-ink-muted">
-                  <tr className="border-b border-border">
-                    <th className="px-5 py-3 font-semibold">Date & time</th>
-                    <th className="px-5 py-3 font-semibold">Order</th>
-                    <th className="px-5 py-3 font-semibold">Customer</th>
-                    <th className="px-5 py-3 font-semibold">Method</th>
-                    <th className="px-5 py-3 font-semibold">Total</th>
-                    <th className="px-5 py-3 font-semibold">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pageOrders.map((order, index) => (
-                    <tr
-                      key={order.id}
-                      className={cn(
-                        'border-t border-border/70 text-ink transition-colors hover:bg-brand-muted/40',
-                        index % 2 === 1 ? 'bg-canvas/70' : 'bg-surface',
-                      )}
-                    >
-                      <td className="whitespace-nowrap px-5 py-3 text-ink-muted">
-                        {order.orderedAt}
-                      </td>
-                      <td className="px-5 py-3 font-medium">{order.id}</td>
-                      <td className="px-5 py-3">{order.customer}</td>
-                      <td className="px-5 py-3 text-ink-muted">{order.method}</td>
-                      <td className="px-5 py-3 font-medium">{order.total}</td>
-                      <td className="px-5 py-3">
-                        <Badge tone={statusTone[order.status]}>
-                          {order.status}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <Pagination
-              page={page}
-              pageSize={PAGE_SIZE}
-              total={sampleOrders.length}
-              onPageChange={setPage}
-            />
-          </section>
+            }
+            columns={[
+              {
+                id: 'orderedAt',
+                header: 'Date & time',
+                className: 'whitespace-nowrap text-ink-muted',
+                cell: (order) => order.orderedAt,
+              },
+              {
+                id: 'id',
+                header: 'Order',
+                className: 'font-medium',
+                cell: (order) => order.id,
+              },
+              {
+                id: 'customer',
+                header: 'Customer',
+                cell: (order) => order.customer,
+              },
+              {
+                id: 'method',
+                header: 'Method',
+                className: 'text-ink-muted',
+                cell: (order) => order.method,
+              },
+              {
+                id: 'total',
+                header: 'Total',
+                className: 'font-medium',
+                cell: (order) => order.total,
+              },
+              {
+                id: 'status',
+                header: 'Status',
+                cell: (order) => (
+                  <Badge tone={statusTone[order.status]}>{order.status}</Badge>
+                ),
+              },
+            ]}
+            rows={pageOrders}
+            getRowId={(order) => order.id}
+            footer={
+              <Pagination
+                page={page}
+                pageSize={PAGE_SIZE}
+                total={sampleOrders.length}
+                onPageChange={setPage}
+              />
+            }
+          />
         </>
       )}
     </div>

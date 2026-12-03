@@ -7,23 +7,10 @@ export function WorkspaceScopeControls({
 }: {
   className?: string
 }) {
-  const {
-    branch,
-    kitchen,
-    setBranch,
-    setKitchen,
-    branchOptions,
-    kitchenOptions,
-  } = useWorkspaceScope()
+  const { kitchen, setKitchen, kitchenOptions } = useWorkspaceScope()
 
   return (
     <div className={cn('flex flex-wrap items-center gap-2', className)}>
-      <Select
-        label="Branch"
-        value={branch}
-        options={branchOptions}
-        onChange={setBranch}
-      />
       <Select
         label="Kitchen"
         value={kitchen}
