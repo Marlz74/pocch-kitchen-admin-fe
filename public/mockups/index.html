@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pocch dashboard mockups</title>
+    <style>
+      :root {
+        --brand: #f43c87;
+        --canvas: #f5f5f5;
+        --ink: #222;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: Inter, system-ui, sans-serif;
+        background: var(--canvas);
+        color: var(--ink);
+        padding: 24px;
+      }
+      h1 {
+        font-size: 1.5rem;
+        margin: 0 0 8px;
+      }
+      p {
+        margin: 0 0 24px;
+        color: #666;
+      }
+      section {
+        margin-bottom: 40px;
+      }
+      h2 {
+        font-size: 1rem;
+        margin: 0 0 12px;
+        color: var(--brand);
+      }
+      img {
+        display: block;
+        width: 100%;
+        max-width: 1200px;
+        border-radius: 16px;
+        border: 1px solid #ddd;
+        background: #fff;
+      }
+      .swatches {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 32px;
+      }
+      .swatch {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.85rem;
+      }
+      .chip {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        border: 1px solid #ddd;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Pocch Kitchen Admin — dashboard sample</h1>
+    <p>Visual reference only (not wired into the app yet).</p>
+
+    <div class="swatches" aria-label="Brand colors">
+      <div class="swatch"><span class="chip" style="background:#f43c87"></span>#f43c87 brand</div>
+      <div class="swatch"><span class="chip" style="background:#f5f5f5"></span>#f5f5f5 canvas</div>
+      <div class="swatch"><span class="chip" style="background:#ffffff"></span>#ffffff surface</div>
+      <div class="swatch"><span class="chip" style="background:#222222"></span>#222 ink</div>
+    </div>
+
+    <section>
+      <h2>1 · Loaded overview</h2>
+      <img src="./dashboard-loaded.jpg" alt="Dashboard loaded state mockup" />
+    </section>
+
+    <section>
+      <h2>2 · Loading / skeleton state</h2>
+      <img src="./dashboard-loading.jpg" alt="Dashboard loading skeleton mockup" />
+    </section>
+  </body>
+</html>

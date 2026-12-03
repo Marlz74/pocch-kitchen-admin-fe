@@ -1,0 +1,198 @@
+import { useState, type ReactNode } from 'react'
+import { Menu, X, LogOut } from 'lucide-react'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import logo from '../../assets/pocch-logo-light.png'
+import { navSections } from '../../config/navigation'
+import { WorkspaceScopeProvider } from '../../context/WorkspaceScope'
+import { ConfirmDialog } from '../patterns/ConfirmDialog'
+import { NotificationBell } from '../patterns/NotificationBell'
+import { WorkspaceScopeControls } from './WorkspaceScopeControls'
+import { cn } from '../../lib/cn'
+
+function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+  return (
+    <nav
+      className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 pb-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+      aria-label="Primary"
+    >
+      {navSections.map((section) => (
+        <div key={section.id} className="flex flex-col gap-1">
+          {section.label ? (
+            <p className="px-3 pb-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-faint">
+              {section.label}
+            </p>
+          ) : null}
+          {section.items.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
+                  isActive
+                    ? 'bg-brand-muted text-brand'
+                    : 'text-ink-muted hover:bg-canvas hover:text-ink',
+                )
+              }
+            >
+              <Icon className="size-4 shrink-0" aria-hidden />
+              {label}
+            </NavLink>
+          ))}
+        </div>
+      ))}
+    </nav>
+  )
+}
+
+function UserCard() {
+  return (
+    <div className="flex items-center gap-3 rounded-full border border-border bg-surface px-3 py-2 shadow-sm">
+      <div
+        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-semibold text-white shadow-sm"
+        aria-hidden
+      >
+        U
+      </div>
+      <div className="min-w-0">
+        <p className="truncate text-sm font-semibold text-ink">Utibe</p>
+        <p className="truncate text-xs text-ink-muted">Admin</p>
+      </div>
+    </div>
+  )
+}
+
+function AppShellFrame({ children }: { children?: ReactNode }) {
+  const navigate = useNavigate()
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [logoutOpen, setLogoutOpen] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+
+  function confirmLogout() {
+    setLoggingOut(true)
+    window.setTimeout(() => {
+      setLoggingOut(false)
+      setLogoutOpen(false)
+      toast.success('Signed out', {
+        description: 'You have left Kitchen Admin.',
+      })
+      navigate('/login', { replace: true })
+    }, 450)
+  }
+
+  return (
+    <div className="min-h-svh bg-canvas text-ink">
+      <div className="sticky top-0 z-30 border-b border-border bg-surface/95 shadow-sm backdrop-blur lg:hidden">
+        <header className="flex items-center justify-between gap-3 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-ink shadow-sm"
+              aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={mobileOpen}
+              onClick={() => setMobileOpen((open) => !open)}
+            >
+              {mobileOpen ? (
+                <X className="size-5" aria-hidden />
+              ) : (
+                <Menu className="size-5" aria-hidden />
+              )}
+            </button>
+            <img
+              src={logo}
+              alt="Pocch"
+              className="h-8 w-auto object-contain"
+            />
+          </div>
+          <NotificationBell />
+        </header>
+        <div className="border-t border-border px-4 py-2.5">
+          <WorkspaceScopeControls />
+        </div>
+      </div>
+
+      {mobileOpen ? (
+        <div
+          className="fixed inset-0 z-40 bg-ink/30 lg:hidden"
+          aria-hidden
+          onClick={() => setMobileOpen(false)}
+        />
+      ) : null}
+
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-surface shadow-md transition-transform duration-200 lg:translate-x-0',
+          mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
+        )}
+      >
+        <div className="hidden px-5 py-5 lg:block">
+          <img
+            src={logo}
+            alt="Pocch"
+            className="h-10 w-auto object-contain object-left"
+          />
+        </div>
+        <div className="flex items-center justify-between px-4 py-4 lg:hidden">
+          <img src={logo} alt="Pocch" className="h-8 w-auto object-contain" />
+          <button
+            type="button"
+            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-ink-muted"
+            aria-label="Close menu"
+            onClick={() => setMobileOpen(false)}
+          >
+            <X className="size-5" aria-hidden />
+          </button>
+        </div>
+
+        <SidebarNav onNavigate={() => setMobileOpen(false)} />
+
+        <div className="mt-auto space-y-2 border-t border-border px-3 py-3">
+          <UserCard />
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false)
+              setLogoutOpen(true)
+            }}
+            className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-ink-muted transition-colors hover:bg-danger-muted hover:text-danger"
+          >
+            <LogOut className="size-4 shrink-0" aria-hidden />
+            Log out
+          </button>
+        </div>
+      </aside>
+
+      <div className="lg:pl-64">
+        <header className="sticky top-0 z-20 hidden items-center justify-between gap-3 border-b border-border bg-canvas/90 px-6 py-3 backdrop-blur lg:flex lg:px-8">
+          <WorkspaceScopeControls />
+          <NotificationBell />
+        </header>
+        <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+          {children ?? <Outlet />}
+        </main>
+      </div>
+
+      <ConfirmDialog
+        open={logoutOpen}
+        title="Log out?"
+        description="You will need to sign in again to manage kitchens, packs, and finance."
+        confirmLabel="Log out"
+        tone="danger"
+        busy={loggingOut}
+        onCancel={() => setLogoutOpen(false)}
+        onConfirm={confirmLogout}
+      />
+    </div>
+  )
+}
+
+export function AppShell({ children }: { children?: ReactNode }) {
+  return (
+    <WorkspaceScopeProvider>
+      <AppShellFrame>{children}</AppShellFrame>
+    </WorkspaceScopeProvider>
+  )
+}
