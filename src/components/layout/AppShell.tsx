@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Menu, X, LogOut } from 'lucide-react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom'
+import { clearIdentity, readIdentity } from '../../auth/identity'
 import { toast } from 'sonner'
 import logo from '../../assets/pocch-logo-light.png'
 import { navSections } from '../../config/navigation'
@@ -48,18 +49,41 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   )
 }
 
+function titleCase(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+function accountRole(identity: ReturnType<typeof readIdentity>): string {
+  if (identity?.staff) return 'Staff'
+  if (identity?.patient) return 'Patient'
+  return 'Signed in'
+}
+
 function UserCard() {
+  const identity = readIdentity()
+  const role = titleCase(accountRole(identity))
+  const name = titleCase(identity?.name?.trim() || role)
+  const initial = name.slice(0, 1).toUpperCase()
+
   return (
     <div className="flex items-center gap-3 rounded-full border border-border bg-surface px-3 py-2 shadow-sm">
       <div
         className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-semibold text-white shadow-sm"
         aria-hidden
       >
-        U
+        {initial}
       </div>
       <div className="min-w-0">
-        <p className="truncate text-sm font-semibold text-ink">Utibe</p>
-        <p className="truncate text-xs text-ink-muted">Admin</p>
+        <p className="truncate text-sm font-semibold text-ink">{name}</p>
+        {identity?.name ? (
+          <p className="truncate text-xs text-ink-muted">{role}</p>
+        ) : null}
       </div>
     </div>
   )
@@ -73,14 +97,13 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
 
   function confirmLogout() {
     setLoggingOut(true)
-    window.setTimeout(() => {
-      setLoggingOut(false)
-      setLogoutOpen(false)
-      toast.success('Signed out', {
-        description: 'You have left Kitchen Admin.',
-      })
-      navigate('/login', { replace: true })
-    }, 450)
+    clearIdentity()
+    setLoggingOut(false)
+    setLogoutOpen(false)
+    toast.success('Signed out', {
+      description: 'You have left Kitchen Admin.',
+    })
+    navigate('/login', { replace: true })
   }
 
   return (
@@ -190,6 +213,10 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
 }
 
 export function AppShell({ children }: { children?: ReactNode }) {
+  if (!readIdentity()) {
+    return <Navigate to="/login" replace />
+  }
+
   return (
     <WorkspaceScopeProvider>
       <AppShellFrame>{children}</AppShellFrame>
