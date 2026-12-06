@@ -3,7 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom'
 import { beginSignIn, readIdentity } from '../auth/identity'
 import { AuthLayout } from '../components/layout/AuthLayout'
 import { Button } from '../components/ui'
-import pocchIcon from '../assets/favicon.png'
+import pocchIconBg from '../assets/favicon-bg.png'
 
 export function LoginPage() {
   const navigate = useNavigate()
@@ -52,7 +52,7 @@ export function LoginPage() {
           onClick={() => void onSignIn()}
         >
           <img
-            src={pocchIcon}
+            src={pocchIconBg}
             alt=""
             className="size-5 rounded-sm"
             aria-hidden
