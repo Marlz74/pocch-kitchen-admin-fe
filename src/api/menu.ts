@@ -24,6 +24,10 @@ export type MealAvailability = {
   meal_id: string
   meal_name: string
   price_kobo?: number
+  /** Entitled staff unit price after active discount rules. */
+  staff_price_kobo?: number
+  staff_discount_bps?: number
+  staff_discount_percent?: number
   category_id?: string | null
   category_name?: string | null
   category_sort_order?: number | null

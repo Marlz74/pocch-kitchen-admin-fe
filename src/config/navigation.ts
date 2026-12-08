@@ -9,7 +9,7 @@ import {
   Users,
   Shield,
   Building2,
-  Settings,
+  ScrollText,
 } from 'lucide-react'
 
 export type NavIcon = ComponentType<{
@@ -126,10 +126,10 @@ export const navSections: NavSection[] = [
         permission: 'organisation.manage',
       },
       {
-        to: '/settings',
-        label: 'Settings',
-        icon: Settings,
-        permission: 'settings.manage',
+        to: '/audit',
+        label: 'Audit logs',
+        icon: ScrollText,
+        permission: 'audit.view',
       },
     ],
   },

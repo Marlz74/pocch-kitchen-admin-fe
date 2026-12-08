@@ -3,6 +3,10 @@ import { mapPageMeta, type Paginated } from './pagination'
 
 export type OrderItem = {
   meal_name: string
+  unit_base_price_kobo?: number
+  discount_bps?: number
+  discount_percent?: number
+  unit_discount_kobo?: number
   unit_price_kobo: number
   quantity: number
   line_total_kobo: number
@@ -20,14 +24,40 @@ export type Order = {
   staff_id: string | null
   staff_name: string | null
   status: string
+  pricing_mode?: 'staff_discount' | 'base_price'
   customer_name: string | null
   customer_phone: string | null
   customer_id: string | null
+  subtotal_kobo?: number
+  discount_kobo?: number
   total_kobo: number
   notes: string | null
   ordered_at: string
   completed_at: string | null
   items: OrderItem[]
+}
+
+export type OrderQuoteItem = {
+  meal_id: string
+  meal_name: string
+  quantity: number
+  unit_base_price_kobo: number
+  discount_bps: number
+  discount_percent: number
+  unit_discount_kobo: number
+  unit_price_kobo: number
+  line_total_kobo: number
+}
+
+export type OrderQuote = {
+  pricing_mode: 'staff_discount' | 'base_price'
+  staff_discount_applied: boolean
+  daily_discount_remaining: number | null
+  daily_discount_limit: number | null
+  subtotal_kobo: number
+  discount_kobo: number
+  total_kobo: number
+  items: OrderQuoteItem[]
 }
 
 export type CustomerHit = {
@@ -71,6 +101,16 @@ export async function fetchOrders(params: {
     items: data,
     meta: mapPageMeta(meta, data.length, perPage),
   }
+}
+
+export async function quoteOrder(payload: {
+  kitchen_uuid: string
+  user_uuid?: string
+  available_on?: string
+  items: Array<{ meal_uuid: string; quantity: number }>
+}): Promise<OrderQuote> {
+  const { data } = await apiPost<OrderQuote>('/orders/quote', payload)
+  return data
 }
 
 export async function createOrder(payload: {

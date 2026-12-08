@@ -13,10 +13,13 @@ import {
   createOrder,
   lookupCustomers,
   lookupStaff,
+  quoteOrder,
   type CustomerHit,
+  type OrderQuote,
   type StaffHit,
 } from '../../api/orders'
 import { emptyPageMeta, type PageMeta } from '../../api/pagination'
+import { ConfirmDialog } from '../patterns/ConfirmDialog'
 import { EmptyState } from '../patterns/EmptyState'
 import { FormField } from '../patterns/FormField'
 import { Pagination } from '../patterns/Pagination'
@@ -77,6 +80,9 @@ export function CounterCheckout({
   const [staffHits, setStaffHits] = useState<StaffHit[]>([])
   const [selectedStaff, setSelectedStaff] = useState<StaffHit | null>(null)
   const [cart, setCart] = useState<Record<string, CartLine>>({})
+  const [quote, setQuote] = useState<OrderQuote | null>(null)
+  const [quoting, setQuoting] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const [saving, setSaving] = useState(false)
 
   async function loadCategories() {
@@ -190,7 +196,7 @@ export function CounterCheckout({
 
   const cartLines = useMemo(() => Object.values(cart), [cart])
 
-  const cartTotalKobo = useMemo(
+  const cartBaseTotalKobo = useMemo(
     () =>
       cartLines.reduce(
         (sum, line) => sum + line.unit_price_kobo * line.quantity,
@@ -202,6 +208,60 @@ export function CounterCheckout({
     () => cartLines.reduce((sum, line) => sum + line.quantity, 0),
     [cartLines],
   )
+
+  useEffect(() => {
+    if (cartLines.length === 0) {
+      setQuote(null)
+      setQuoting(false)
+      return
+    }
+
+    const staffId =
+      buyerType === 'staff' && selectedStaff ? selectedStaff.id : undefined
+
+    let cancelled = false
+    const id = window.setTimeout(() => {
+      setQuoting(true)
+      void quoteOrder({
+        kitchen_uuid: kitchenUuid,
+        user_uuid: staffId,
+        available_on: todayIso(),
+        items: cartLines.map((line) => ({
+          meal_uuid: line.meal_id,
+          quantity: line.quantity,
+        })),
+      })
+        .then((result) => {
+          if (!cancelled) setQuote(result)
+        })
+        .catch(() => {
+          if (!cancelled) setQuote(null)
+        })
+        .finally(() => {
+          if (!cancelled) setQuoting(false)
+        })
+    }, 280)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(id)
+    }
+  }, [cartLines, buyerType, selectedStaff, kitchenUuid])
+
+  const quoteByMeal = useMemo(() => {
+    const map = new Map<string, OrderQuote['items'][number]>()
+    for (const item of quote?.items ?? []) {
+      map.set(item.meal_id, item)
+    }
+    return map
+  }, [quote])
+
+  const displaySubtotalKobo = quote?.subtotal_kobo ?? cartBaseTotalKobo
+  const displayDiscountKobo = quote?.discount_kobo ?? 0
+  const displayTotalKobo = quote?.total_kobo ?? cartBaseTotalKobo
+  const staffDiscountApplied = Boolean(quote?.staff_discount_applied)
+  const dailyRemaining = quote?.daily_discount_remaining
+  const dailyLimit = quote?.daily_discount_limit
 
   function setMealQty(
     meal: {
@@ -237,6 +297,7 @@ export function CounterCheckout({
 
   function clearCart() {
     setCart({})
+    setQuote(null)
   }
 
   function resetBuyer() {
@@ -248,7 +309,7 @@ export function CounterCheckout({
     setSelectedStaff(null)
   }
 
-  async function onLogOrder() {
+  function requestLogOrder() {
     if (saving) return
     if (cartLines.length === 0) {
       toast.error('Add at least one meal')
@@ -269,6 +330,11 @@ export function CounterCheckout({
       return
     }
 
+    setConfirmOpen(true)
+  }
+
+  async function onLogOrder() {
+    if (saving) return
     setSaving(true)
     try {
       await createOrder({
@@ -285,6 +351,7 @@ export function CounterCheckout({
           quantity: line.quantity,
         })),
       })
+      setConfirmOpen(false)
       toast.success('Counter order logged')
       clearCart()
       resetBuyer()
@@ -412,10 +479,30 @@ export function CounterCheckout({
                           </div>
                         </button>
                         <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 pb-3.5 pt-2 sm:px-4 sm:pb-4">
-                          <p className="min-w-0 text-sm font-semibold tabular-nums text-ink">
-                            {row.price_kobo != null
-                              ? formatNaira(row.price_kobo)
-                              : '—'}
+                          <p className="min-w-0 text-sm tabular-nums">
+                            {row.price_kobo != null ? (
+                              <>
+                                <span className="font-semibold text-ink">
+                                  {formatNaira(row.price_kobo)}
+                                </span>
+                                {row.staff_price_kobo != null &&
+                                row.staff_price_kobo < row.price_kobo ? (
+                                  <>
+                                    <span
+                                      className="mx-1.5 text-ink-faint"
+                                      aria-hidden
+                                    >
+                                      /
+                                    </span>
+                                    <span className="font-medium text-ink-muted">
+                                      {formatNaira(row.staff_price_kobo)}
+                                    </span>
+                                  </>
+                                ) : null}
+                              </>
+                            ) : (
+                              <span className="font-semibold text-ink">—</span>
+                            )}
                           </p>
                           <div className="flex shrink-0 items-center gap-2">
                             <button
@@ -628,63 +715,96 @@ export function CounterCheckout({
               </p>
             ) : (
               <ul className="space-y-2">
-                {cartLines.map((line) => (
-                  <li
-                    key={line.meal_id}
-                    className="flex items-start justify-between gap-2 rounded-xl border border-border px-3 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-ink">
-                        {line.meal_name}
-                      </p>
-                      <p className="text-xs text-ink-muted tabular-nums">
-                        {formatNaira(line.unit_price_kobo)} each
-                      </p>
-                      <div className="mt-2 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          aria-label={`Decrease ${line.meal_name}`}
-                          onClick={() =>
-                            setMealQty(line, line.quantity - 1)
-                          }
-                          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-canvas text-ink-muted"
-                        >
-                          <Minus className="size-3.5" aria-hidden />
-                        </button>
-                        <span className="w-6 text-center text-sm font-semibold tabular-nums">
-                          {line.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Increase ${line.meal_name}`}
-                          disabled={line.quantity >= line.portions_remaining}
-                          onClick={() =>
-                            setMealQty(line, line.quantity + 1)
-                          }
-                          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-brand/30 bg-brand-muted text-brand disabled:opacity-40"
-                        >
-                          <Plus className="size-3.5" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${line.meal_name}`}
-                          onClick={() => setMealQty(line, 0)}
-                          className="ml-1 inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-danger hover:bg-danger-muted"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden />
-                        </button>
+                {cartLines.map((line) => {
+                  const priced = quoteByMeal.get(line.meal_id)
+                  const unitShown =
+                    priced?.unit_price_kobo ?? line.unit_price_kobo
+                  const lineTotal =
+                    priced?.line_total_kobo ??
+                    line.unit_price_kobo * line.quantity
+                  const pct = priced?.discount_percent ?? 0
+
+                  return (
+                    <li
+                      key={line.meal_id}
+                      className="flex items-start justify-between gap-2 rounded-xl border border-border px-3 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-ink">
+                          {line.meal_name}
+                        </p>
+                        <p className="text-xs text-ink-muted tabular-nums">
+                          {formatNaira(unitShown)} each
+                          {pct > 0 ? (
+                            <span className="text-brand">
+                              {' '}
+                              · {pct}% off
+                            </span>
+                          ) : null}
+                        </p>
+                        <div className="mt-2 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={`Decrease ${line.meal_name}`}
+                            onClick={() =>
+                              setMealQty(line, line.quantity - 1)
+                            }
+                            className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-canvas text-ink-muted"
+                          >
+                            <Minus className="size-3.5" aria-hidden />
+                          </button>
+                          <span className="w-6 text-center text-sm font-semibold tabular-nums">
+                            {line.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Increase ${line.meal_name}`}
+                            disabled={
+                              line.quantity >= line.portions_remaining
+                            }
+                            onClick={() =>
+                              setMealQty(line, line.quantity + 1)
+                            }
+                            className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-brand/30 bg-brand-muted text-brand disabled:opacity-40"
+                          >
+                            <Plus className="size-3.5" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${line.meal_name}`}
+                            onClick={() => setMealQty(line, 0)}
+                            className="ml-1 inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-danger hover:bg-danger-muted"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                    <p className="shrink-0 text-sm font-semibold tabular-nums text-ink">
-                      {formatNaira(line.unit_price_kobo * line.quantity)}
-                    </p>
-                  </li>
-                ))}
+                      <p className="shrink-0 text-sm font-semibold tabular-nums text-ink">
+                        {formatNaira(lineTotal)}
+                      </p>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </div>
 
           <div className="border-t border-border px-4 py-4 sm:px-5">
+            {buyerType === 'staff' && selectedStaff && cartCount > 0 ? (
+              <p className="mb-3 text-xs text-ink-muted">
+                {quoting && !quote
+                  ? 'Pricing…'
+                  : staffDiscountApplied
+                    ? `Staff discount applied${
+                        dailyRemaining != null && dailyLimit != null
+                          ? ` · ${Math.max(0, dailyRemaining - 1)} of ${dailyLimit} left after this order`
+                          : ''
+                      }`
+                    : dailyRemaining === 0
+                      ? 'Daily discount used up — charging base price'
+                      : 'Base price (no staff discount on this cart)'}
+              </p>
+            ) : null}
             <div className="flex items-end justify-between gap-3">
               <div>
                 <p className="text-sm text-ink-muted">
@@ -692,8 +812,15 @@ export function CounterCheckout({
                     ? 'No items'
                     : `${cartCount} item${cartCount === 1 ? '' : 's'}`}
                 </p>
+                {displayDiscountKobo > 0 ? (
+                  <p className="text-xs tabular-nums text-ink-muted">
+                    Subtotal {formatNaira(displaySubtotalKobo)}
+                    {' · '}
+                    Discount −{formatNaira(displayDiscountKobo)}
+                  </p>
+                ) : null}
                 <p className="text-xl font-semibold tabular-nums text-ink">
-                  {formatNaira(cartTotalKobo)}
+                  {formatNaira(displayTotalKobo)}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -711,15 +838,49 @@ export function CounterCheckout({
                   type="button"
                   className="h-11 rounded-full px-5"
                   disabled={!canSubmit}
-                  onClick={() => void onLogOrder()}
+                  onClick={requestLogOrder}
                 >
-                  {saving ? 'Logging…' : 'Log order'}
+                  Log order
                 </Button>
               </div>
             </div>
           </div>
         </aside>
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Log this order?"
+        description={
+          <span className="block space-y-1.5">
+            <span className="block">
+              {cartCount} item{cartCount === 1 ? '' : 's'} ·{' '}
+              {formatNaira(displayTotalKobo)}
+              {displayDiscountKobo > 0
+                ? ` (−${formatNaira(displayDiscountKobo)} discount)`
+                : ''}
+            </span>
+            <span className="block">
+              {buyerType === 'staff'
+                ? `Staff · ${selectedStaff?.name ?? '—'}`
+                : `Guest · ${customerName.trim() || '—'}`}
+              {' · '}
+              {TILL_PAYMENT_OPTIONS.find((opt) => opt.value === payment)
+                ?.label ?? payment}
+            </span>
+            {buyerType === 'staff' && staffDiscountApplied ? (
+              <span className="block">Staff discount will be applied.</span>
+            ) : null}
+          </span>
+        }
+        confirmLabel="Log order"
+        cancelLabel="Back"
+        busy={saving}
+        onCancel={() => {
+          if (!saving) setConfirmOpen(false)
+        }}
+        onConfirm={() => void onLogOrder()}
+      />
     </div>
   )
 }

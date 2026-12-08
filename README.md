@@ -1,81 +1,97 @@
 # POCCH Kitchen Admin
 
-React + TypeScript + Vite admin app for Kitchen: organisation, users/roles, menu, counter checkout, and the live orders queue.
+Web admin for kitchen operations: overview, orders queue, menu, pricing, packs, finance, users & roles, organisation, and audit history.
 
-## Local setup
+Built with **React 19**, **TypeScript**, **Vite**, and **Tailwind CSS**.
+
+## Prerequisites
+
+- Node.js 20+ (LTS recommended)
+- npm 10+
+
+Related services (run separately):
+
+| Service | Default URL |
+| --- | --- |
+| Kitchen Admin | `http://localhost:5175` |
+| Kitchen API | `http://localhost:8001` |
+| Identity (OIDC) | `http://localhost:8000` |
+| Reverb (live updates) | `ws://localhost:8080` |
+
+## Getting started
 
 ```bash
 npm install
-cp .env.example .env   # if needed
+cp .env.example .env
+# Edit .env — see Configuration below
 npm run dev
 ```
 
-Default Vite URL: `http://localhost:5175`.
+Open `http://localhost:5175`.
 
-Point the API and Identity issuer at your local backends:
+## Configuration
 
-```env
-VITE_OIDC_ISSUER=http://localhost:8000
-VITE_OIDC_CLIENT_ID=kitchen-admin
-VITE_OIDC_REDIRECT_URI=http://localhost:5175/auth/callback
-VITE_KITCHEN_API_URL=http://localhost:8001/api/v1
-```
+| Variable | Purpose |
+| --- | --- |
+| `VITE_OIDC_ISSUER` | Identity issuer URL |
+| `VITE_OIDC_CLIENT_ID` | OIDC client (`kitchen-admin`) |
+| `VITE_OIDC_REDIRECT_URI` | Callback URL (`…/auth/callback`) |
+| `VITE_KITCHEN_API_URL` | Kitchen API base (`…/api/v1`) |
+| `VITE_REVERB_APP_KEY` | Same as API `REVERB_APP_KEY` |
+| `VITE_REVERB_HOST` / `PORT` / `SCHEME` | Websocket endpoint |
 
-Auth uses Identity OIDC plus a Kitchen Sanctum SPA cookie session (`credentials: 'include'` + CSRF).
+Sign-in uses Identity (OIDC), then a Kitchen cookie session (Sanctum) with CSRF.
 
-## Live order queue (WebSockets)
+Restart `npm run dev` after changing env vars.
 
-Orders page shows a **Live / Offline** badge and updates the queue without a full refresh when:
+## Local stack
 
-- a counter (or API) order is created
-- an order status changes (prepare / ready / complete / cancel)
-
-### Stack
-
-- **laravel-echo** + **pusher-js** talking to **Laravel Reverb** on the Kitchen API
-- Private channel: `kitchens.{kitchenUuid}.orders`
-- Event: `.order.updated` (`change: created | status`, plus full order payload)
-- Channel auth: `POST {API origin}/broadcasting/auth` with SPA cookies + `X-XSRF-TOKEN`
-
-### Frontend env
-
-Must match Kitchen API Reverb settings:
-
-```env
-VITE_REVERB_APP_KEY=...        # same as REVERB_APP_KEY
-VITE_REVERB_HOST=localhost
-VITE_REVERB_PORT=8080
-VITE_REVERB_SCHEME=http
-```
-
-Restart `npm run dev` after changing these.
-
-### Run alongside the API
+Typical three-terminal setup:
 
 ```bash
-# kitchen-pocch-be
+# Identity (separate repo) — port 8000
+
+# Kitchen API
+cd ../kitchen-pocch-be
 php artisan serve --port=8001
 php artisan reverb:start
 
-# kitchen-admin-fe
+# Kitchen Admin
 npm run dev
 ```
 
-If Reverb is not running, the badge stays **Offline**; list loads still work over HTTP.
+## What you can manage
 
-### Key files
+- **Overview** — sales, attention items, recent orders
+- **Orders** — live queue, history, counter checkout
+- **Menu** — catalogue and today’s board
+- **Pricing** — staff discounts and daily limits
+- **Packs** — staff wallet packs and grants
+- **Finance** — sales, balances, transaction history
+- **Users** — staff directory, visitors, roles
+- **Roles** — permissions for Kitchen Admin
+- **Organisation** — kitchens
+- **Audit logs** — sensitive actions
 
-| Path | Role |
-| --- | --- |
-| `src/realtime/echo.ts` | Echo / Reverb client + cookie authorizer |
-| `src/realtime/useKitchenOrdersChannel.ts` | Subscribe / leave kitchen orders channel |
-| `src/pages/OrdersPage.tsx` | Applies live payloads to queue / history UI |
+## Live order queue
+
+On the Orders page, a **Live** / **Offline** badge shows websocket status. The queue updates when:
+
+- a counter order is created
+- an order status changes (preparing, ready, completed, cancelled)
+
+If Reverb is not running, the badge stays **Offline**; the page still loads over HTTP.
 
 ## Scripts
 
 ```bash
-npm run dev      # Vite HMR
-npm run build    # tsc + production bundle
-npm run lint     # ESLint
-npm run preview  # preview production build
+npm run dev       # local development
+npm run build     # typecheck + production bundle
+npm run preview   # serve the production build
+npm run lint      # ESLint
 ```
+
+## Related repositories
+
+- [`kitchen-pocch-be`](../kitchen-pocch-be) — Kitchen API
+- [`kitchen-pocch-fe`](../kitchen-pocch-fe) — staff-facing app

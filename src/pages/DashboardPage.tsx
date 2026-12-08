@@ -1,145 +1,50 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Download, LoaderCircle } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { DataTable } from '../components/patterns/DataTable'
+import { ApiError } from '../api/client'
+import {
+  fetchOverview,
+  type Overview,
+  type OverviewOrder,
+} from '../api/overview'
+import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
+import { EmptyState } from '../components/patterns/EmptyState'
 import { PageHeader } from '../components/patterns/PageHeader'
 import { PageLoading } from '../components/patterns/PageLoading'
-import { Pagination } from '../components/patterns/Pagination'
 import { DashboardPageSkeleton } from '../components/patterns/pageSkeletons'
+import { SalesChart } from '../components/patterns/SalesChart'
 import { StatCard } from '../components/patterns/StatCard'
-import {
-  Badge,
-  Button,
-  DateRangeFilter,
-  type DateRangeValue,
-} from '../components/ui'
+import { Badge, DateRangeFilter, type DateRangeValue } from '../components/ui'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
-import { cn } from '../lib/cn'
+import { formatNaira } from '../lib/money'
 
-type OrderStatus = 'Delivered' | 'Preparing' | 'Paid'
-
-type SampleOrder = {
-  orderedAt: string
-  id: string
-  customer: string
-  method: string
-  total: string
-  status: OrderStatus
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiError) return error.message
+  if (error instanceof Error) return error.message
+  return fallback
 }
 
-const sampleOrders: SampleOrder[] = [
-  {
-    orderedAt: '02 Dec 2026 · 10:30 AM',
-    id: '#1023',
-    customer: 'John Doe',
-    method: 'Cash',
-    total: '₦15,000',
-    status: 'Delivered',
-  },
-  {
-    orderedAt: '02 Dec 2026 · 10:25 AM',
-    id: '#1024',
-    customer: 'Jane Smith',
-    method: 'POS',
-    total: '₦8,500',
-    status: 'Preparing',
-  },
-  {
-    orderedAt: '02 Dec 2026 · 10:20 AM',
-    id: '#1025',
-    customer: 'Mark Essien',
-    method: 'Wallet',
-    total: '₦22,000',
-    status: 'Paid',
-  },
-  {
-    orderedAt: '02 Dec 2026 · 10:12 AM',
-    id: '#1026',
-    customer: 'Amina Bello',
-    method: 'Paystack',
-    total: '₦11,200',
-    status: 'Delivered',
-  },
-  {
-    orderedAt: '02 Dec 2026 · 10:05 AM',
-    id: '#1027',
-    customer: 'Chidi Okafor',
-    method: 'Cash',
-    total: '₦6,800',
-    status: 'Preparing',
-  },
-  {
-    orderedAt: '01 Dec 2026 · 09:58 AM',
-    id: '#1028',
-    customer: 'Ngozi Eze',
-    method: 'Wallet',
-    total: '₦18,400',
-    status: 'Paid',
-  },
-  {
-    orderedAt: '01 Dec 2026 · 09:44 AM',
-    id: '#1029',
-    customer: 'Ibrahim Musa',
-    method: 'POS',
-    total: '₦9,150',
-    status: 'Delivered',
-  },
-  {
-    orderedAt: '01 Dec 2026 · 09:30 AM',
-    id: '#1030',
-    customer: 'Funke Ade',
-    method: 'Paystack',
-    total: '₦13,750',
-    status: 'Paid',
-  },
-]
-
-const attentionItems = [
-  { id: 'refund-1021', label: 'Refund request — #1021', meta: 'Finance' },
-  { id: 'ticket-late', label: 'Open ticket — late delivery', meta: 'Support' },
-  { id: 'portions-jollof', label: 'Low portions — Jollof rice', meta: 'Menu' },
-  { id: 'refund-1033', label: 'Refund request — #1033', meta: 'Finance' },
-  { id: 'ticket-missing', label: 'Open ticket — missing item', meta: 'Support' },
-  { id: 'portions-chicken', label: 'Low portions — Grilled chicken', meta: 'Menu' },
-  { id: 'import-failed', label: 'Staff registry import needs review', meta: 'Users' },
-  { id: 'pos-offline', label: 'POS terminal 2 offline', meta: 'Organisation' },
-]
-
-const salesBars = [42, 58, 36, 74, 61, 88, 52, 69]
-
-const statusTone: Record<OrderStatus, 'success' | 'warn' | 'info'> = {
-  Delivered: 'success',
-  Preparing: 'warn',
-  Paid: 'info',
+function isoDate(d: Date) {
+  return d.toISOString().slice(0, 10)
 }
 
-const PAGE_SIZE = 4
-
-function downloadOrdersCsv(orders: SampleOrder[]) {
-  const header = ['Date & time', 'Order', 'Customer', 'Method', 'Total', 'Status']
-  const rows = orders.map((order) => [
-    order.orderedAt,
-    order.id,
-    order.customer,
-    order.method,
-    order.total,
-    order.status,
-  ])
-  const csv = [header, ...rows]
-    .map((row) =>
-      row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(','),
-    )
-    .join('\n')
-
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `kitchen-orders-${new Date().toISOString().slice(0, 10)}.csv`
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
+function rangeBounds(range: DateRangeValue): { from: string; to: string } {
+  const today = new Date()
+  if (range.preset === 'custom' && range.from && range.to) {
+    return { from: range.from, to: range.to }
+  }
+  if (range.preset === 'week') {
+    const start = new Date(today)
+    const day = start.getDay()
+    const diff = day === 0 ? 6 : day - 1
+    start.setDate(start.getDate() - diff)
+    return { from: isoDate(start), to: isoDate(today) }
+  }
+  if (range.preset === 'month') {
+    const start = new Date(today.getFullYear(), today.getMonth(), 1)
+    return { from: isoDate(start), to: isoDate(today) }
+  }
+  return { from: isoDate(today), to: isoDate(today) }
 }
 
 function rangeDescription(range: DateRangeValue) {
@@ -150,51 +55,105 @@ function rangeDescription(range: DateRangeValue) {
   return 'Custom range'
 }
 
+function statusTone(
+  status: string,
+): 'success' | 'warn' | 'info' | 'neutral' | 'danger' {
+  if (status === 'completed') return 'success'
+  if (status === 'cancelled') return 'danger'
+  if (status === 'preparing' || status === 'ready') return 'warn'
+  return 'info'
+}
+
+function channelLabel(channel: string) {
+  if (channel === 'cash') return 'Cash'
+  if (channel === 'pos') return 'POS'
+  return channel
+}
+
 export function DashboardPage() {
-  const { kitchen, kitchenLabel } = useWorkspaceScope()
+  const { kitchen, kitchenLabel, kitchenUuid } = useWorkspaceScope()
   const [loading, setLoading] = useState(true)
+  const [overview, setOverview] = useState<Overview | null>(null)
   const [dateRange, setDateRange] = useState<DateRangeValue>({
     preset: 'today',
   })
-  const [page, setPage] = useState(1)
-  const [exporting, setExporting] = useState(false)
 
-  useEffect(() => {
-    const id = window.setTimeout(() => setLoading(false), 1200)
-    return () => window.clearTimeout(id)
-  }, [])
-
-  useEffect(() => {
-    setPage(1)
-  }, [kitchen, dateRange])
-
-  const pageOrders = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE
-    return sampleOrders.slice(start, start + PAGE_SIZE)
-  }, [page])
-
-  async function handleExport() {
-    if (exporting) return
-    setExporting(true)
+  async function load() {
+    setLoading(true)
     try {
-      // Sample delay — replace with real export API + blob response.
-      await new Promise((resolve) => window.setTimeout(resolve, 1400))
-      downloadOrdersCsv(sampleOrders)
-      toast.success('Export ready', {
-        description: 'Your CSV has been downloaded.',
+      const bounds = rangeBounds(dateRange)
+      const result = await fetchOverview({
+        kitchen_uuid: kitchenUuid ?? undefined,
+        from: bounds.from,
+        to: bounds.to,
       })
-    } catch {
-      toast.error('Export failed', {
-        description: 'Try again in a moment.',
+      setOverview(result)
+    } catch (error) {
+      toast.error('Could not load overview', {
+        description: errorMessage(error, 'Try again.'),
       })
+      setOverview(null)
     } finally {
-      setExporting(false)
+      setLoading(false)
     }
   }
 
+  useEffect(() => {
+    void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kitchen, kitchenUuid, dateRange])
+
+  const orderColumns = useMemo<DataTableColumn<OverviewOrder>[]>(
+    () => [
+      {
+        id: 'when',
+        header: 'When',
+        cell: (order) =>
+          order.ordered_at
+            ? new Date(order.ordered_at).toLocaleString()
+            : '—',
+      },
+      {
+        id: 'order',
+        header: 'Order',
+        cell: (order) => (
+          <div>
+            <p className="font-medium text-ink">{order.order_number}</p>
+            <p className="text-xs text-ink-muted">
+              {order.customer_name ?? 'Walk-in'}
+            </p>
+          </div>
+        ),
+      },
+      {
+        id: 'channel',
+        header: 'Channel',
+        cell: (order) => channelLabel(order.channel),
+      },
+      {
+        id: 'total',
+        header: 'Total',
+        className: 'tabular-nums font-medium',
+        cell: (order) => formatNaira(order.total_kobo),
+      },
+      {
+        id: 'status',
+        header: 'Status',
+        cell: (order) => (
+          <Badge tone={statusTone(order.status)}>{order.status}</Badge>
+        ),
+      },
+    ],
+    [],
+  )
+
+  const attention = overview?.attention.low_portions ?? []
+  const series = overview?.sales_series ?? []
+  const channels = overview?.sales_by_channel ?? []
+
   return (
     <div className="space-y-6 animate-fade">
-      {loading ? (
+      {loading && !overview ? (
         <PageLoading label="Loading overview…" chipClassName="bottom-8 top-auto">
           <DashboardPageSkeleton />
         </PageLoading>
@@ -204,175 +163,124 @@ export function DashboardPage() {
             title="Overview"
             description={`${rangeDescription(dateRange)} · ${kitchenLabel}`}
             actions={
-              <>
-                <DateRangeFilter value={dateRange} onChange={setDateRange} />
-                <Button
-                  type="button"
-                  className="h-10 rounded-full px-4 shadow-md"
-                  disabled={exporting}
-                  aria-busy={exporting}
-                  onClick={handleExport}
-                >
-                  {exporting ? (
-                    <LoaderCircle
-                      className="size-4 animate-spin"
-                      aria-hidden
-                    />
-                  ) : (
-                    <Download className="size-4" aria-hidden />
-                  )}
-                  {exporting ? 'Exporting…' : 'Export CSV'}
-                </Button>
-              </>
+              <DateRangeFilter value={dateRange} onChange={setDateRange} />
             }
           />
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Sales" value="₦2.4m" hint="All payment methods" />
-            <StatCard label="Orders" value="186" hint="Paid in range" />
-            <StatCard label="Staff discount" value="₦410k" hint="Subsidy given" />
             <StatCard
-              label="Pending refunds"
-              value="3"
-              emphasize
-              hint="Needs finance review"
+              label="Sales"
+              value={formatNaira(overview?.stats.sales_kobo ?? 0)}
+              hint="Excludes cancelled"
+            />
+            <StatCard
+              label="Orders"
+              value={String(overview?.stats.order_count ?? 0)}
+              hint={`${overview?.stats.active_orders ?? 0} active now`}
+            />
+            <StatCard
+              label="Staff discount"
+              value={formatNaira(overview?.stats.discount_kobo ?? 0)}
+              hint="Subsidy in range"
+            />
+            <StatCard
+              label="Grants today"
+              value={String(overview?.stats.grants_today ?? 0)}
+              hint="Company wallet grants"
             />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-3">
-            <section className="rounded-xl border border-border bg-surface p-5 shadow-md lg:col-span-2">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm font-semibold text-ink">Sales today</h2>
-                <p className="text-xs text-ink-muted">Illustrative sample</p>
+            <div className="space-y-3 lg:col-span-2">
+              <SalesChart
+                series={series}
+                rangeLabel={rangeDescription(dateRange)}
+              />
+              <div className="flex flex-wrap gap-4 rounded-xl border border-border bg-surface px-5 py-3 text-xs text-ink-muted shadow-md">
+                <span className="font-medium text-ink">By channel</span>
+                {channels.length === 0 ? (
+                  <span>No paid orders in this range.</span>
+                ) : (
+                  channels.map((row) => (
+                    <span key={row.channel} className="inline-flex items-center gap-1.5">
+                      <span className="font-medium text-ink">
+                        {channelLabel(row.channel)}
+                      </span>
+                      {formatNaira(row.sales_kobo)} · {row.order_count} orders
+                    </span>
+                  ))
+                )}
               </div>
-              <div className="mt-6 flex h-48 items-end gap-2 sm:gap-3">
-                {salesBars.map((height, index) => (
-                  <div
-                    key={index}
-                    className="flex flex-1 flex-col items-center justify-end gap-2"
-                  >
-                    <div
-                      className={cn(
-                        'w-full rounded-t-md shadow-sm',
-                        index % 4 === 0 && 'bg-brand',
-                        index % 4 === 1 && 'bg-brand/70',
-                        index % 4 === 2 && 'bg-brand/45',
-                        index % 4 === 3 && 'bg-brand/25',
-                      )}
-                      style={{ height: `${height}%` }}
-                    />
-                  </div>
-                ))}
-              </div>
-              <div className="mt-4 flex flex-wrap gap-4 text-xs text-ink-muted">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-brand" aria-hidden />
-                  Cash
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-brand/70" aria-hidden />
-                  POS
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-brand/45" aria-hidden />
-                  Wallet
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-brand/25" aria-hidden />
-                  Paystack
-                </span>
-              </div>
-            </section>
+            </div>
 
             <section className="flex flex-col rounded-xl border border-border bg-surface p-5 shadow-md">
               <div className="flex shrink-0 items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold text-ink">Needs attention</h2>
                 <span className="rounded-full bg-brand-muted px-2.5 py-0.5 text-xs font-semibold text-brand">
-                  {attentionItems.length}
+                  {attention.length}
                 </span>
               </div>
-              <ul className="mt-4 max-h-[18.5rem] space-y-2 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]">
-                {attentionItems.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-border bg-surface px-3 py-2.5 text-left text-sm text-ink shadow-sm transition-[border-color,background-color,transform] hover:-translate-y-px hover:border-brand/30 hover:bg-brand-muted/50 hover:shadow-md"
-                      onClick={() =>
-                        toast.warning('Open from work queue', {
-                          description: item.label,
-                        })
-                      }
-                    >
-                      <span
-                        className="mt-1.5 size-2 shrink-0 rounded-full bg-brand"
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{item.label}</span>
-                        <span className="mt-0.5 block text-xs text-ink-muted">
-                          {item.meta}
+              {attention.length === 0 ? (
+                <p className="mt-4 text-sm text-ink-muted">
+                  No low-portion meals on today’s board.
+                </p>
+              ) : (
+                <ul className="mt-4 max-h-[18.5rem] space-y-2 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]">
+                  {attention.map((item) => (
+                    <li key={`${item.meal_id}-${item.portions_remaining}`}>
+                      <Link
+                        to="/menu"
+                        className="flex w-full items-start gap-3 rounded-xl border border-border bg-surface px-3 py-2.5 text-left text-sm text-ink shadow-sm transition hover:border-brand/30 hover:bg-brand-muted/50"
+                      >
+                        <span
+                          className="mt-1.5 size-2 shrink-0 rounded-full bg-brand"
+                          aria-hidden
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-medium">
+                            Low portions — {item.meal_name}
+                          </span>
+                          <span className="mt-0.5 block text-xs text-ink-muted">
+                            {item.portions_remaining} left
+                            {item.kitchen_name ? ` · ${item.kitchen_name}` : ''}
+                          </span>
                         </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           </div>
 
-          <DataTable
-            header={
+          <section className="rounded-xl border border-border bg-surface p-5 shadow-md">
+            <div className="flex items-center justify-between gap-3">
               <h2 className="text-sm font-semibold text-ink">Recent orders</h2>
-            }
-            columns={[
-              {
-                id: 'orderedAt',
-                header: 'Date & time',
-                className: 'whitespace-nowrap text-ink-muted',
-                cell: (order) => order.orderedAt,
-              },
-              {
-                id: 'id',
-                header: 'Order',
-                className: 'font-medium',
-                cell: (order) => order.id,
-              },
-              {
-                id: 'customer',
-                header: 'Customer',
-                cell: (order) => order.customer,
-              },
-              {
-                id: 'method',
-                header: 'Method',
-                className: 'text-ink-muted',
-                cell: (order) => order.method,
-              },
-              {
-                id: 'total',
-                header: 'Total',
-                className: 'font-medium',
-                cell: (order) => order.total,
-              },
-              {
-                id: 'status',
-                header: 'Status',
-                cell: (order) => (
-                  <Badge tone={statusTone[order.status]}>{order.status}</Badge>
-                ),
-              },
-            ]}
-            rows={pageOrders}
-            getRowId={(order) => order.id}
-            footer={
-              <Pagination
-                page={page}
-                pageSize={PAGE_SIZE}
-                total={sampleOrders.length}
-                onPageChange={setPage}
+              <Link
+                to="/orders"
+                className="text-xs font-semibold text-brand hover:underline"
+              >
+                Open queue
+              </Link>
+            </div>
+            {(overview?.recent_orders.length ?? 0) === 0 ? (
+              <EmptyState
+                title="No orders in range"
+                description="Counter sales and staff orders will show here."
+                className="mt-4 border-0 shadow-none"
               />
-            }
-          />
+            ) : (
+              <div className="mt-4">
+                <DataTable
+                  columns={orderColumns}
+                  rows={overview?.recent_orders ?? []}
+                  getRowId={(row) => row.id}
+                  minWidthClassName="min-w-[32rem]"
+                  className="border-0 shadow-none"
+                />
+              </div>
+            )}
+          </section>
         </>
       )}
     </div>

@@ -12,6 +12,7 @@ import {
   runStaffSyncAndWait,
   type StaffSyncResult,
 } from '../api/access'
+import { fetchVisitors } from '../api/customers'
 import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
 import { ApiError } from '../api/client'
 import { useNotifications } from '../context/Notifications'
@@ -28,7 +29,6 @@ import {
   isStaffUser,
   isVisitorUser,
   roleBadgeTone,
-  sampleVisitors,
   type AccessRole,
   type AdminUser,
   type DirectoryUser,
@@ -106,7 +106,8 @@ export function UsersPage() {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [roles, setRoles] = useState<AccessRole[]>([])
   const [total, setTotal] = useState(0)
-  const [visitors] = useState(sampleVisitors)
+  const [visitors, setVisitors] = useState<VisitorRecord[]>([])
+  const [visitorTotal, setVisitorTotal] = useState(0)
   const [segment, setSegment] = useState<Segment>('staff')
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -155,42 +156,76 @@ export function UsersPage() {
   }, [])
 
   useEffect(() => {
-    if (segment !== 'staff') {
-      setLoading(false)
-      return
-    }
-
     let cancelled = false
-    setLoading(true)
 
-    void fetchUsers({
-      search: debouncedQuery || undefined,
-      status,
-      role: roleFilter,
-      page,
-      perPage: PAGE_SIZE,
-    })
-      .then((result) => {
-        if (cancelled) return
-        setUsers(result.users)
-        setTotal(result.meta.total)
+    if (segment === 'staff') {
+      setLoading(true)
+      void fetchUsers({
+        search: debouncedQuery || undefined,
+        status,
+        role: roleFilter,
+        page,
+        perPage: PAGE_SIZE,
       })
-      .catch((error) => {
-        if (cancelled) return
-        setUsers([])
-        setTotal(0)
-        toast.error('Could not load staff', {
-          description: errorMessage(error, 'Kitchen API request failed.'),
+        .then((result) => {
+          if (cancelled) return
+          setUsers(result.users)
+          setTotal(result.meta.total)
         })
+        .catch((error) => {
+          if (cancelled) return
+          setUsers([])
+          setTotal(0)
+          toast.error('Could not load staff', {
+            description: errorMessage(error, 'Something went wrong. Try again.'),
+          })
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+    } else {
+      setLoading(true)
+      void fetchVisitors({
+        search: debouncedQuery || undefined,
+        page,
+        perPage: PAGE_SIZE,
       })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+        .then((result) => {
+          if (cancelled) return
+          setVisitors(result.items)
+          setVisitorTotal(result.meta.total)
+        })
+        .catch((error) => {
+          if (cancelled) return
+          setVisitors([])
+          setVisitorTotal(0)
+          toast.error('Could not load visitors', {
+            description: errorMessage(error, 'Something went wrong. Try again.'),
+          })
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+    }
 
     return () => {
       cancelled = true
     }
   }, [debouncedQuery, status, roleFilter, page, segment])
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchVisitors({ page: 1, perPage: 1 })
+      .then((result) => {
+        if (!cancelled) setVisitorTotal(result.meta.total)
+      })
+      .catch(() => {
+        /* tab count stays at last known value */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const roleFilterOptions = useMemo(
     () => [
@@ -200,29 +235,6 @@ export function UsersPage() {
     [roles],
   )
 
-  const filteredVisitors = useMemo(() => {
-    const q = debouncedQuery.toLowerCase()
-    if (!q) return visitors
-    return visitors.filter((user) =>
-      [
-        user.firstName,
-        user.lastName,
-        user.email ?? '',
-        user.phone ?? '',
-        user.visitorCode,
-        user.sponsorName ?? '',
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(q),
-    )
-  }, [visitors, debouncedQuery])
-
-  const pageVisitors = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE
-    return filteredVisitors.slice(start, start + PAGE_SIZE)
-  }, [filteredVisitors, page])
-
   const directory = useMemo<DirectoryUser[]>(
     () => [...users, ...visitors],
     [users, visitors],
@@ -231,9 +243,9 @@ export function UsersPage() {
   const counts = useMemo(
     () => ({
       staff: total,
-      visitor: visitors.length,
+      visitor: visitorTotal,
     }),
-    [total, visitors.length],
+    [total, visitorTotal],
   )
 
   const selected = directory.find((user) => user.id === selectedId) ?? null
@@ -322,8 +334,8 @@ export function UsersPage() {
           isVisitorUser(user) ? (
             <div>
               <p>{user.phone ?? 'No phone'}</p>
-              {user.sponsorName ? (
-                <p className="text-xs text-ink-faint">Host: {user.sponsorName}</p>
+              {user.kitchenName ? (
+                <p className="text-xs text-ink-faint">{user.kitchenName}</p>
               ) : null}
             </div>
           ) : (
@@ -370,21 +382,21 @@ export function UsersPage() {
     if (result.status === 'queued' || result.status === 'running') {
       upsert({
         id: `staff-sync-${result.id}`,
-        title: 'Staff sync in progress',
-        body: 'Pulling the latest directory from HRIS. This may take a moment.',
+        title: 'Updating staff list',
+        body: 'Importing the latest people from your HR system. This may take a moment.',
         time: 'Just now',
         read: false,
         href: '/users',
       })
-      setSyncBanner('Staff sync is running…')
+      setSyncBanner('Updating staff list…')
       return
     }
 
     if (result.status === 'failed') {
       upsert({
         id: `staff-sync-${result.id}`,
-        title: 'Staff sync failed',
-        body: result.error_message || 'HRIS sync could not complete.',
+        title: 'Staff update failed',
+        body: result.error_message || 'Could not refresh the staff list. Try again.',
         time: 'Just now',
         read: false,
         href: '/users',
@@ -395,8 +407,8 @@ export function UsersPage() {
 
     upsert({
       id: `staff-sync-${result.id}`,
-      title: 'Staff sync completed',
-      body: `${result.created} created · ${result.updated} updated · ${result.deactivated} deactivated`,
+      title: 'Staff list updated',
+      body: `${result.created} added · ${result.updated} updated · ${result.deactivated} deactivated`,
       time: 'Just now',
       read: false,
       href: '/users',
@@ -407,9 +419,9 @@ export function UsersPage() {
   async function onSyncStaff() {
     if (syncing) return
     setSyncing(true)
-    setSyncBanner('Staff sync is running…')
-    toast.message('Staff sync started', {
-      description: 'Pulling the latest directory from HRIS…',
+    setSyncBanner('Updating staff list…')
+    toast.message('Updating staff list', {
+      description: 'Importing the latest people from your HR system…',
     })
     try {
       const result = await runStaffSyncAndWait({
@@ -418,19 +430,19 @@ export function UsersPage() {
       publishSyncNotification(result)
 
       if (result.status === 'failed') {
-        toast.error('Sync failed', {
-          description: result.error_message || 'HRIS sync could not complete.',
+        toast.error('Could not update staff', {
+          description: result.error_message || 'Try again in a moment.',
         })
         return
       }
       if (result.status !== 'completed') {
-        toast.message('Sync still running', {
-          description: 'We’ll update the notification when it finishes.',
+        toast.message('Still updating', {
+          description: 'We’ll notify you when the staff list is ready.',
         })
         return
       }
-      toast.success('Staff synced from HRIS', {
-        description: `${result.created} created · ${result.updated} updated · ${result.deactivated} deactivated`,
+      toast.success('Staff list updated', {
+        description: `${result.created} added · ${result.updated} updated · ${result.deactivated} deactivated`,
       })
       const refreshed = await fetchUsers({
         search: debouncedQuery || undefined,
@@ -443,8 +455,8 @@ export function UsersPage() {
       setTotal(refreshed.meta.total)
     } catch (error) {
       setSyncBanner(null)
-      toast.error('Sync failed', {
-        description: errorMessage(error, 'HRIS sync could not complete.'),
+      toast.error('Could not update staff', {
+        description: errorMessage(error, 'Try again in a moment.'),
       })
     } finally {
       setSyncing(false)
@@ -455,11 +467,11 @@ export function UsersPage() {
     if (!selectedStaff || saving) return
     const role = roles.find((item) => item.slug === draftRoleSlug)
     if (!role) {
-      toast.error('Pick a role first')
+      toast.error('Choose a role first')
       return
     }
     if (draftScope === 'kitchen' && !draftKitchenUuid) {
-      toast.error('Pick a kitchen for kitchen scope')
+      toast.error('Choose which kitchen this role applies to')
       return
     }
 
@@ -522,7 +534,7 @@ export function UsersPage() {
       })
     } catch (error) {
       toast.error('Could not update status', {
-        description: errorMessage(error, 'Kitchen-local status change failed.'),
+        description: errorMessage(error, 'Try again in a moment.'),
       })
     } finally {
       setSaving(false)
@@ -534,15 +546,14 @@ export function UsersPage() {
     { id: 'visitor', label: 'Visitors', count: counts.visitor },
   ]
 
-  const tableRows: DirectoryUser[] =
-    segment === 'staff' ? users : pageVisitors
-  const tableTotal = segment === 'staff' ? total : filteredVisitors.length
+  const tableRows: DirectoryUser[] = segment === 'staff' ? users : visitors
+  const tableTotal = segment === 'staff' ? total : visitorTotal
 
   return (
     <div className="space-y-6 animate-fade">
       <PageHeader
         title="Users"
-        description="User directory — staff login accounts and counter visitors. Access roles apply to staff only."
+        description="Staff who can sign in, and walk-in visitors from the counter. Roles only apply to staff."
         actions={
           segment === 'staff' ? (
             <Button
@@ -556,7 +567,7 @@ export function UsersPage() {
               ) : (
                 <RefreshCw className="size-4" aria-hidden />
               )}
-              {syncing ? 'Syncing…' : 'Sync staff'}
+              {syncing ? 'Updating…' : 'Update staff list'}
             </Button>
           ) : undefined
         }
@@ -573,7 +584,7 @@ export function UsersPage() {
         </div>
       ) : null}
 
-      {loading && segment === 'staff' ? (
+      {loading ? (
         <PageLoading label="Loading directory…">
           <ListPageSkeleton showTabs />
         </PageLoading>
@@ -625,8 +636,8 @@ export function UsersPage() {
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={
                   segment === 'visitor'
-                    ? 'Search visitors by name, phone, code…'
-                    : 'Search staff by name, email, employee no.…'
+                    ? 'Search by name, phone, or visitor code…'
+                    : 'Search by name, email, or employee number…'
                 }
                 className="h-10 rounded-full pl-10 shadow-sm"
                 aria-label="Search users"
@@ -652,11 +663,15 @@ export function UsersPage() {
 
           {tableRows.length === 0 ? (
             <EmptyState
-              title="No users match these filters"
+              title={
+                segment === 'visitor'
+                  ? 'No visitors found'
+                  : 'No staff found'
+              }
               description={
                 segment === 'visitor'
-                  ? 'Visitors appear when kitchen logs counter orders.'
-                  : 'Sync staff from centre HRIS to populate the directory.'
+                  ? 'Visitors appear here after a counter order is logged with their details.'
+                  : 'Update the staff list from HR to bring people into Kitchen Admin.'
               }
               action={
                 segment === 'staff' ? (
@@ -665,7 +680,7 @@ export function UsersPage() {
                     className="text-sm font-semibold text-brand hover:text-brand-hover"
                     onClick={() => void onSyncStaff()}
                   >
-                    Sync staff
+                    Update staff list
                   </button>
                 ) : undefined
               }
@@ -699,9 +714,9 @@ export function UsersPage() {
         }
         description={
           selectedStaff
-            ? `${selectedStaff.jobTitle} · ${selectedStaff.department} — access is via roles, not job title.`
+            ? `${selectedStaff.jobTitle} · ${selectedStaff.department}. Access comes from assigned roles.`
             : selectedVisitor
-              ? 'Counter visitor — no login account. Kitchen staff log their orders.'
+              ? 'Walk-in visitor — no sign-in. Staff log their orders at the counter.'
               : undefined
         }
         onClose={() => setSelectedId(null)}
@@ -739,8 +754,10 @@ export function UsersPage() {
         }
         description={
           statusConfirm?.next === 'deactivated'
-            ? 'Kitchen-local only — Identity is unchanged. They lose Kitchen sign-in until restored.'
-            : 'Access follows their assigned roles when active. Status stays in Kitchen, not Identity.'
+            ? 'They will no longer be able to sign in to Kitchen Admin. Their company account is unchanged.'
+            : statusConfirm?.next === 'suspended'
+              ? 'They will be blocked from Kitchen Admin until you reactivate them.'
+              : 'They will regain Kitchen Admin access based on their assigned roles.'
         }
         confirmLabel={saving ? 'Updating…' : 'Update status'}
         tone={statusConfirm?.next === 'deactivated' ? 'danger' : 'brand'}
@@ -752,13 +769,13 @@ export function UsersPage() {
 
       <ConfirmDialog
         open={Boolean(revokeConfirm)}
-        title="Revoke this role?"
+        title="Remove this role?"
         description={
           revokeConfirm
             ? `${revokeConfirm.assignment.roleName} (${revokeConfirm.assignment.scopeLabel}) will be removed from ${revokeConfirm.user.firstName} ${revokeConfirm.user.lastName}.`
             : null
         }
-        confirmLabel={saving ? 'Revoking…' : 'Revoke role'}
+        confirmLabel={saving ? 'Removing…' : 'Remove role'}
         cancelLabel="Keep role"
         tone="danger"
         busy={saving}
@@ -836,10 +853,10 @@ function StaffDrawerBody({
       </dl>
 
       <div>
-        <h3 className="text-sm font-semibold text-ink">Assigned roles</h3>
+        <h3 className="text-sm font-semibold text-ink">Roles</h3>
         <ul className="mt-2 space-y-2">
           {user.roles.length === 0 ? (
-            <li className="text-sm text-ink-muted">No access roles yet.</li>
+            <li className="text-sm text-ink-muted">No roles assigned yet.</li>
           ) : (
             user.roles.map((role) => (
               <li
@@ -851,7 +868,7 @@ function StaffDrawerBody({
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="font-medium text-ink">{role.roleName}</p>
                       <Badge tone={roleBadgeTone(role.roleSlug)}>
-                        {role.roleSlug}
+                        {role.roleName}
                       </Badge>
                     </div>
                     <p className="mt-1 text-xs text-ink-muted">
@@ -861,7 +878,7 @@ function StaffDrawerBody({
                   <button
                     type="button"
                     className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-muted transition hover:bg-danger-muted hover:text-danger"
-                    aria-label={`Revoke ${role.roleName}`}
+                    aria-label={`Remove ${role.roleName}`}
                     disabled={saving}
                     onClick={() => onRevokeRole(role)}
                   >
@@ -875,7 +892,7 @@ function StaffDrawerBody({
       </div>
 
       <div className="space-y-3 rounded-xl border border-border bg-canvas/50 p-4">
-        <h3 className="text-sm font-semibold text-ink">Assign role</h3>
+        <h3 className="text-sm font-semibold text-ink">Add a role</h3>
         <Select
           label="Role"
           value={draftRoleSlug}
@@ -887,11 +904,11 @@ function StaffDrawerBody({
           fullWidth
         />
         <Select
-          label="Scope"
+          label="Applies to"
           value={draftScope}
           options={[
-            { value: 'global', label: 'Global' },
-            { value: 'kitchen', label: 'Kitchen' },
+            { value: 'global', label: 'All kitchens' },
+            { value: 'kitchen', label: 'One kitchen' },
           ]}
           onChange={onDraftScope}
           fullWidth
@@ -914,7 +931,7 @@ function StaffDrawerBody({
           disabled={saving || (draftScope === 'kitchen' && !draftKitchenUuid)}
           onClick={onAssignRole}
         >
-          {saving ? 'Saving…' : 'Save assignment'}
+          {saving ? 'Saving…' : 'Add role'}
         </Button>
       </div>
 
@@ -966,7 +983,7 @@ function VisitorDrawerBody({ visitor }: { visitor: VisitorRecord }) {
           userType="visitor"
         />
         <TypeChip type="visitor" />
-        <Badge tone="neutral">No login</Badge>
+        <Badge tone="neutral">Walk-in</Badge>
       </div>
 
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
@@ -981,25 +998,19 @@ function VisitorDrawerBody({ visitor }: { visitor: VisitorRecord }) {
           </dd>
         </div>
         <div>
-          <dt className="text-ink-muted">Email</dt>
+          <dt className="text-ink-muted">Kitchen</dt>
           <dd className="mt-0.5 font-medium text-ink">
-            {visitor.email ?? '—'}
+            {visitor.kitchenName ?? '—'}
           </dd>
         </div>
         <div>
-          <dt className="text-ink-muted">Host / sponsor</dt>
-          <dd className="mt-0.5 font-medium text-ink">
-            {visitor.sponsorName ?? 'None'}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-ink-muted">Orders logged</dt>
+          <dt className="text-ink-muted">Orders</dt>
           <dd className="mt-0.5 font-medium text-ink tabular-nums">
             {visitor.orderCount}
           </dd>
         </div>
         <div className="sm:col-span-2">
-          <dt className="text-ink-muted">Last counter order</dt>
+          <dt className="text-ink-muted">Last order</dt>
           <dd className="mt-0.5 font-medium text-ink">
             {visitor.lastOrderAt ?? 'No orders yet'}
           </dd>
@@ -1007,8 +1018,7 @@ function VisitorDrawerBody({ visitor }: { visitor: VisitorRecord }) {
       </dl>
 
       <div className="rounded-xl border border-border bg-canvas/50 px-4 py-3 text-sm text-ink-muted">
-        Visitors are not sign-in users. Role assignment and HRIS sync do not
-        apply here.
+        Visitors cannot sign in. Roles and staff updates do not apply here.
       </div>
     </div>
   )

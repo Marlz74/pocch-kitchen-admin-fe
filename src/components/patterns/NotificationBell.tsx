@@ -21,9 +21,9 @@ export function NotificationBell({ className }: NotificationBellProps) {
   const panelId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
-  const { items, markAllRead, markRead } = useNotifications()
+  const { items, unreadCount, markAllRead, markRead } = useNotifications()
 
-  const unread = items.filter((item) => !item.read).length
+  const unread = unreadCount
 
   useEffect(() => {
     function onPointerDown(event: PointerEvent) {

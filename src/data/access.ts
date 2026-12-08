@@ -56,6 +56,7 @@ export type VisitorRecord = {
   orderCount: number
   lastOrderAt: string | null
   sponsorName: string | null
+  kitchenName?: string | null
 }
 
 export type DirectoryUser = AdminUser | VisitorRecord
@@ -102,6 +103,7 @@ export const permissionsCatalog: Permission[] = [
   { key: 'roles.manage', module: 'users', description: 'Manage roles and permissions' },
   { key: 'organisation.manage', module: 'organisation', description: 'Manage kitchens and delivery locations' },
   { key: 'settings.manage', module: 'settings', description: 'Manage system settings' },
+  { key: 'audit.view', module: 'audit', description: 'View audit logs for sensitive actions' },
 ]
 
 export const accessRoles: AccessRole[] = [
@@ -132,6 +134,7 @@ export const accessRoles: AccessRole[] = [
       'finance.view',
       'tickets.manage',
       'users.manage',
+      'audit.view',
       'roles.manage',
       'organisation.manage',
       'settings.manage',
@@ -149,6 +152,7 @@ export const accessRoles: AccessRole[] = [
       'finance.view',
       'refunds.approve',
       'orders.view',
+      'audit.view',
     ],
   },
   {
@@ -164,6 +168,7 @@ export const accessRoles: AccessRole[] = [
       'menu.view',
       'pricing.manage',
       'packs.manage',
+      'audit.view',
     ],
   },
   {

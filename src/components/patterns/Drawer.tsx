@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { cn } from '../../lib/cn'
 
@@ -37,8 +38,8 @@ export function Drawer({
 
   if (!open) return null
 
-  return (
-    <div className="fixed inset-0 z-[70] flex justify-end">
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex justify-end">
       <button
         type="button"
         aria-label="Close panel"
@@ -73,6 +74,7 @@ export function Drawer({
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   )
 }

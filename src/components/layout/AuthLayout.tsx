@@ -5,16 +5,16 @@ import { cn } from '../../lib/cn'
 
 const slides = [
   {
-    title: 'Capturing every meal,\nkeeping every book.',
-    body: 'One place for kitchens, wallets, and finance.',
+    title: 'Every meal tracked.\nEvery payment clear.',
+    body: 'Run kitchens, staff wallets, and finance from one place.',
   },
   {
-    title: 'Discount under\ncontrol.',
-    body: 'Daily entitlement, packs, and grants audited.',
+    title: 'Staff discounts\nyou can trust.',
+    body: 'Set daily limits, packs, and grants — with a full activity history.',
   },
   {
-    title: 'Counter to\nledger.',
-    body: 'Cash, POS, and Paystack reconciled in one system.',
+    title: 'From counter\nto cash-up.',
+    body: 'Cash, card, and online payments stay reconciled in one view.',
   },
 ]
 

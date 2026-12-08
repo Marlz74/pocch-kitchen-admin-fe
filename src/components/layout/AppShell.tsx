@@ -83,16 +83,21 @@ function titleCase(value: string): string {
     .join(' ')
 }
 
-function accountRole(identity: ReturnType<typeof readIdentity>): string {
-  if (identity?.staff) return 'Staff'
-  if (identity?.patient) return 'Patient'
-  return 'Signed in'
+function appRoleLabel(me: ReturnType<typeof useMe>['me']): string {
+  const names = [...new Set((me?.roles ?? []).map((role) => role.role_name).filter(Boolean))]
+  if (names.length === 0) return 'No role assigned'
+  return names.join(' · ')
 }
 
 function UserCard() {
+  const { me } = useMe()
   const identity = readIdentity()
-  const role = titleCase(accountRole(identity))
-  const name = titleCase(identity?.name?.trim() || role)
+  const name = titleCase(
+    [me?.first_name, me?.last_name].filter(Boolean).join(' ').trim() ||
+      identity?.name?.trim() ||
+      'Signed in',
+  )
+  const role = appRoleLabel(me)
   const initial = name.slice(0, 1).toUpperCase()
 
   return (
@@ -105,9 +110,7 @@ function UserCard() {
       </div>
       <div className="min-w-0">
         <p className="truncate text-sm font-semibold text-ink">{name}</p>
-        {identity?.name ? (
-          <p className="truncate text-xs text-ink-muted">{role}</p>
-        ) : null}
+        <p className="truncate text-xs text-ink-muted">{role}</p>
       </div>
     </div>
   )
@@ -134,36 +137,7 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
   }
 
   return (
-    <div className="min-h-svh bg-canvas text-ink">
-      <div className="sticky top-0 z-30 border-b border-border bg-surface/95 shadow-sm backdrop-blur lg:hidden">
-        <header className="flex items-center justify-between gap-3 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-ink shadow-sm"
-              aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
-              aria-expanded={mobileOpen}
-              onClick={() => setMobileOpen((open) => !open)}
-            >
-              {mobileOpen ? (
-                <X className="size-5" aria-hidden />
-              ) : (
-                <Menu className="size-5" aria-hidden />
-              )}
-            </button>
-            <img
-              src={logo}
-              alt="Pocch"
-              className="h-8 w-auto object-contain"
-            />
-          </div>
-          <NotificationBell />
-        </header>
-        <div className="border-t border-border px-4 py-2.5">
-          <WorkspaceScopeControls />
-        </div>
-      </div>
-
+    <div className="flex h-svh overflow-hidden bg-canvas text-ink">
       {mobileOpen ? (
         <div
           className="fixed inset-0 z-40 bg-ink/30 lg:hidden"
@@ -174,18 +148,18 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-surface shadow-md transition-transform duration-200 lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-surface shadow-md transition-transform duration-200 lg:static lg:translate-x-0',
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
         )}
       >
-        <div className="hidden px-5 py-5 lg:block">
+        <div className="hidden shrink-0 px-5 py-5 lg:block">
           <img
             src={logo}
             alt="Pocch"
             className="h-10 w-auto object-contain object-left"
           />
         </div>
-        <div className="flex items-center justify-between px-4 py-4 lg:hidden">
+        <div className="flex shrink-0 items-center justify-between px-4 py-4 lg:hidden">
           <img src={logo} alt="Pocch" className="h-8 w-auto object-contain" />
           <button
             type="button"
@@ -199,7 +173,7 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
 
         <SidebarNav onNavigate={() => setMobileOpen(false)} />
 
-        <div className="mt-auto space-y-2 border-t border-border px-3 py-3">
+        <div className="mt-auto shrink-0 space-y-2 border-t border-border px-3 py-3">
           <UserCard />
           <button
             type="button"
@@ -215,14 +189,46 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
         </div>
       </aside>
 
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 hidden items-center justify-between gap-3 border-b border-border bg-canvas/90 px-6 py-3 backdrop-blur lg:flex lg:px-8">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="sticky top-0 z-30 shrink-0 border-b border-border bg-surface/95 shadow-sm backdrop-blur lg:hidden">
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-ink shadow-sm"
+                aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+                aria-expanded={mobileOpen}
+                onClick={() => setMobileOpen((open) => !open)}
+              >
+                {mobileOpen ? (
+                  <X className="size-5" aria-hidden />
+                ) : (
+                  <Menu className="size-5" aria-hidden />
+                )}
+              </button>
+              <img
+                src={logo}
+                alt="Pocch"
+                className="h-8 w-auto object-contain"
+              />
+            </div>
+            <NotificationBell />
+          </div>
+          <div className="border-t border-border px-4 py-2.5">
+            <WorkspaceScopeControls />
+          </div>
+        </header>
+
+        <header className="sticky top-0 z-20 hidden shrink-0 items-center justify-between gap-3 border-b border-border bg-canvas/90 px-6 py-3 backdrop-blur lg:flex lg:px-8">
           <WorkspaceScopeControls />
           <NotificationBell />
         </header>
-        <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-          {children ?? <Outlet />}
-        </main>
+
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <main className="mx-auto w-full max-w-7xl px-4 py-6 pb-16 sm:px-6 lg:px-8">
+            {children ?? <Outlet />}
+          </main>
+        </div>
       </div>
 
       <ConfirmDialog
