@@ -1,0 +1,120 @@
+import { apiGet, apiPost } from './client'
+import { mapPageMeta, type Paginated } from './pagination'
+
+export type OrderItem = {
+  meal_name: string
+  unit_price_kobo: number
+  quantity: number
+  line_total_kobo: number
+}
+
+export type Order = {
+  id: string
+  order_number: string
+  kitchen_id: string
+  kitchen_name: string
+  /** Till payment: cash | pos (legacy: staff) */
+  channel: string
+  channel_label?: string
+  buyer_type: 'guest' | 'staff'
+  staff_id: string | null
+  staff_name: string | null
+  status: string
+  customer_name: string | null
+  customer_phone: string | null
+  customer_id: string | null
+  total_kobo: number
+  notes: string | null
+  ordered_at: string
+  completed_at: string | null
+  items: OrderItem[]
+}
+
+export type CustomerHit = {
+  id: string
+  phone: string
+  name: string
+  last_ordered_at: string | null
+}
+
+export type StaffHit = {
+  id: string
+  name: string
+  employee_number: string | null
+  phone: string | null
+  email: string
+}
+
+export async function fetchOrders(params: {
+  kitchen_uuid?: string
+  scope?: 'active' | 'history'
+  status?: string
+  channel?: string
+  search?: string
+  /** Y-m-d — board Completed column (today only) */
+  completed_on?: string
+  page?: number
+  perPage?: number
+}): Promise<Paginated<Order>> {
+  const perPage = params.perPage ?? 20
+  const { data, meta } = await apiGet<Order[]>('/orders', {
+    kitchen_uuid: params.kitchen_uuid,
+    scope: params.scope,
+    status: params.status,
+    channel: params.channel,
+    search: params.search,
+    completed_on: params.completed_on,
+    page: params.page,
+    per_page: perPage,
+  })
+  return {
+    items: data,
+    meta: mapPageMeta(meta, data.length, perPage),
+  }
+}
+
+export async function createOrder(payload: {
+  kitchen_uuid: string
+  /** Till payment only — staff buyer is user_uuid */
+  channel: 'cash' | 'pos'
+  customer_name?: string
+  customer_phone?: string
+  user_uuid?: string
+  available_on?: string
+  items: Array<{ meal_uuid: string; quantity: number }>
+}): Promise<Order> {
+  const { data } = await apiPost<Order>('/orders', payload)
+  return data
+}
+
+export async function lookupCustomers(params: {
+  kitchen_uuid: string
+  q: string
+  limit?: number
+}): Promise<CustomerHit[]> {
+  const { data } = await apiGet<CustomerHit[]>('/customers/lookup', {
+    kitchen_uuid: params.kitchen_uuid,
+    q: params.q,
+    limit: params.limit ?? 8,
+  })
+  return data
+}
+
+export async function lookupStaff(params: {
+  q: string
+  limit?: number
+}): Promise<StaffHit[]> {
+  const { data } = await apiGet<StaffHit[]>('/staff/lookup', {
+    q: params.q,
+    limit: params.limit ?? 8,
+  })
+  return data
+}
+
+export async function updateOrderStatus(
+  id: string,
+  status: string,
+): Promise<Order> {
+  const { data } = await apiPost<Order>(`/orders/${id}/status`, { status })
+  return data
+}

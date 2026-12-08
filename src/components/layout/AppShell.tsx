@@ -1,10 +1,20 @@
 import { useState, type ReactNode } from 'react'
 import { Menu, X, LogOut } from 'lucide-react'
-import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom'
-import { clearIdentity, readIdentity } from '../../auth/identity'
+import {
+  NavLink,
+  Navigate,
+  Outlet,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom'
+import { logoutKitchenSession } from '../../api/client'
+import { readIdentity } from '../../auth/identity'
+import { rememberReturnTo } from '../../auth/returnTo'
 import { toast } from 'sonner'
 import logo from '../../assets/pocch-logo-light.png'
 import { navSections } from '../../config/navigation'
+import { MeProvider, useMe } from '../../context/Me'
+import { NotificationsProvider } from '../../context/Notifications'
 import { WorkspaceScopeProvider } from '../../context/WorkspaceScope'
 import { ConfirmDialog } from '../patterns/ConfirmDialog'
 import { NotificationBell } from '../patterns/NotificationBell'
@@ -12,12 +22,26 @@ import { WorkspaceScopeControls } from './WorkspaceScopeControls'
 import { cn } from '../../lib/cn'
 
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+  const { hasPermission, loading } = useMe()
+
+  const sections = navSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => !item.permission || hasPermission(item.permission),
+      ),
+    }))
+    .filter((section) => section.items.length > 0)
+
   return (
     <nav
       className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 pb-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
       aria-label="Primary"
     >
-      {navSections.map((section) => (
+      {loading ? (
+        <p className="px-3 text-xs text-ink-muted">Loading access…</p>
+      ) : null}
+      {sections.map((section) => (
         <div key={section.id} className="flex flex-col gap-1">
           {section.label ? (
             <p className="px-3 pb-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-faint">
@@ -95,15 +119,18 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
   const [logoutOpen, setLogoutOpen] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
 
-  function confirmLogout() {
+  async function confirmLogout() {
     setLoggingOut(true)
-    clearIdentity()
-    setLoggingOut(false)
-    setLogoutOpen(false)
-    toast.success('Signed out', {
-      description: 'You have left Kitchen Admin.',
-    })
-    navigate('/login', { replace: true })
+    try {
+      await logoutKitchenSession()
+      toast.success('Signed out', {
+        description: 'You have left Kitchen Admin.',
+      })
+      setLogoutOpen(false)
+      navigate('/login', { replace: true })
+    } finally {
+      setLoggingOut(false)
+    }
   }
 
   return (
@@ -213,13 +240,20 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
 }
 
 export function AppShell({ children }: { children?: ReactNode }) {
+  const location = useLocation()
+
   if (!readIdentity()) {
+    rememberReturnTo(`${location.pathname}${location.search}`)
     return <Navigate to="/login" replace />
   }
 
   return (
-    <WorkspaceScopeProvider>
-      <AppShellFrame>{children}</AppShellFrame>
-    </WorkspaceScopeProvider>
+    <MeProvider>
+      <WorkspaceScopeProvider>
+        <NotificationsProvider>
+          <AppShellFrame>{children}</AppShellFrame>
+        </NotificationsProvider>
+      </WorkspaceScopeProvider>
+    </MeProvider>
   )
 }

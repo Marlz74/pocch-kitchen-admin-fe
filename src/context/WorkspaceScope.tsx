@@ -1,33 +1,70 @@
 import {
   createContext,
+  useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react'
+import { fetchAllActiveKitchens } from '../api/organisation'
 
 export type WorkspaceOption = {
   value: string
   label: string
 }
 
-export const kitchenOptions: WorkspaceOption[] = [
-  { value: 'all', label: 'All kitchens' },
-  { value: 'main', label: 'Main Kitchen' },
-  { value: 'annex', label: 'Annex Kitchen' },
-]
-
 type WorkspaceScopeValue = {
   kitchen: string
   setKitchen: (value: string) => void
   kitchenLabel: string
   kitchenOptions: WorkspaceOption[]
+  kitchenUuid: string | null
+  refreshKitchens: () => Promise<void>
 }
 
 const WorkspaceScopeContext = createContext<WorkspaceScopeValue | null>(null)
 
 export function WorkspaceScopeProvider({ children }: { children: ReactNode }) {
-  const [kitchen, setKitchen] = useState('main')
+  const [kitchen, setKitchen] = useState('all')
+  const [kitchenOptions, setKitchenOptions] = useState<WorkspaceOption[]>([
+    { value: 'all', label: 'All kitchens' },
+  ])
+  const [uuidByCode, setUuidByCode] = useState<Record<string, string>>({})
+
+  const refreshKitchens = useCallback(async () => {
+    try {
+      const rows = await fetchAllActiveKitchens()
+      const map: Record<string, string> = {}
+      const options: WorkspaceOption[] = [
+        { value: 'all', label: 'All kitchens' },
+        ...rows.map((row) => {
+          const code = row.code.toLowerCase()
+          map[code] = row.id
+          map[row.id] = row.id
+          return { value: code, label: row.name }
+        }),
+      ]
+      setUuidByCode(map)
+      setKitchenOptions(options)
+      setKitchen((current) => {
+        if (current === 'all') {
+          return rows[0]?.code.toLowerCase() ?? 'all'
+        }
+        const stillActive = rows.some(
+          (row) => row.code.toLowerCase() === current || row.id === current,
+        )
+        if (stillActive) return current
+        return rows[0]?.code.toLowerCase() ?? 'all'
+      })
+    } catch {
+      /* keep last good list */
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshKitchens()
+  }, [refreshKitchens])
 
   const value = useMemo<WorkspaceScopeValue>(() => {
     const kitchenLabel =
@@ -38,8 +75,11 @@ export function WorkspaceScopeProvider({ children }: { children: ReactNode }) {
       setKitchen,
       kitchenLabel,
       kitchenOptions,
+      kitchenUuid:
+        kitchen === 'all' ? null : (uuidByCode[kitchen] ?? null),
+      refreshKitchens,
     }
-  }, [kitchen])
+  }, [kitchen, kitchenOptions, uuidByCode, refreshKitchens])
 
   return (
     <WorkspaceScopeContext.Provider value={value}>

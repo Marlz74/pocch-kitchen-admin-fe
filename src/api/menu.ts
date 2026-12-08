@@ -1,0 +1,161 @@
+import { apiGet, apiPatch, apiPost } from './client'
+import { mapPageMeta, type Paginated } from './pagination'
+
+export type MenuCategory = {
+  id: string
+  name: string
+  sort_order: number
+  is_active: boolean
+  meal_count?: number
+}
+
+export type Meal = {
+  id: string
+  name: string
+  description: string | null
+  price_kobo: number
+  is_active: boolean
+  kitchen_id: string
+  category_id: string
+  category_name: string
+}
+
+export type MealAvailability = {
+  meal_id: string
+  meal_name: string
+  price_kobo?: number
+  category_id?: string | null
+  category_name?: string | null
+  category_sort_order?: number | null
+  available_on: string
+  portions_total: number
+  portions_remaining: number
+  is_available: boolean
+}
+
+export async function fetchCategories(params: {
+  kitchen_uuid: string
+  search?: string
+  active_only?: boolean
+  page?: number
+  perPage?: number
+}): Promise<Paginated<MenuCategory>> {
+  const { data, meta } = await apiGet<MenuCategory[]>('/menu/categories', {
+    kitchen_uuid: params.kitchen_uuid,
+    search: params.search,
+    active_only: params.active_only ? 1 : undefined,
+    page: params.page,
+    per_page: params.perPage ?? 15,
+  })
+  return {
+    items: data,
+    meta: mapPageMeta(meta, data.length, params.perPage ?? 15),
+  }
+}
+
+export async function createCategory(payload: {
+  kitchen_uuid: string
+  name: string
+}): Promise<MenuCategory> {
+  const { data } = await apiPost<MenuCategory>('/menu/categories', payload)
+  return data
+}
+
+export async function updateCategory(
+  id: string,
+  payload: Partial<{
+    name: string
+    sort_order: number
+    is_active: boolean
+  }>,
+): Promise<MenuCategory> {
+  const { data } = await apiPatch<MenuCategory>(`/menu/categories/${id}`, payload)
+  return data
+}
+
+export async function fetchMeals(params: {
+  kitchen_uuid?: string
+  category_uuid?: string
+  search?: string
+  active_only?: boolean
+  is_active?: boolean
+  page?: number
+  perPage?: number
+}): Promise<Paginated<Meal>> {
+  const { data, meta } = await apiGet<Meal[]>('/menu/meals', {
+    kitchen_uuid: params.kitchen_uuid,
+    category_uuid: params.category_uuid,
+    search: params.search,
+    active_only: params.active_only ? 1 : undefined,
+    is_active:
+      params.is_active === undefined ? undefined : params.is_active ? 1 : 0,
+    page: params.page,
+    per_page: params.perPage ?? 15,
+  })
+  return {
+    items: data,
+    meta: mapPageMeta(meta, data.length, params.perPage ?? 15),
+  }
+}
+
+export async function createMeal(payload: {
+  kitchen_uuid: string
+  category_uuid: string
+  name: string
+  description?: string
+  price_kobo: number
+  is_active?: boolean
+}): Promise<Meal> {
+  const { data } = await apiPost<Meal>('/menu/meals', payload)
+  return data
+}
+
+export async function updateMeal(
+  id: string,
+  payload: Partial<{
+    name: string
+    description: string | null
+    price_kobo: number
+    is_active: boolean
+    category_uuid: string
+  }>,
+): Promise<Meal> {
+  const { data } = await apiPatch<Meal>(`/menu/meals/${id}`, payload)
+  return data
+}
+
+export async function fetchAvailability(params: {
+  kitchenUuid: string
+  availableOn: string
+  search?: string
+  categoryUuid?: string
+  availableOnly?: boolean
+  page?: number
+  perPage?: number
+}): Promise<Paginated<MealAvailability>> {
+  const { data, meta } = await apiGet<MealAvailability[]>('/menu/availability', {
+    kitchen_uuid: params.kitchenUuid,
+    available_on: params.availableOn,
+    search: params.search,
+    category_uuid: params.categoryUuid,
+    available_only: params.availableOnly ? 1 : undefined,
+    page: params.page,
+    per_page: params.perPage ?? 20,
+  })
+  return {
+    items: data,
+    meta: mapPageMeta(meta, data.length, params.perPage ?? 20),
+  }
+}
+
+export async function upsertAvailability(payload: {
+  available_on: string
+  items: Array<{
+    meal_uuid: string
+    portions_total: number
+    is_available?: boolean
+  }>
+}): Promise<MealAvailability[]> {
+  const { data } = await apiPost<MealAvailability[]>('/menu/availability', payload)
+  return data
+}

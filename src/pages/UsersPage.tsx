@@ -1,23 +1,38 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { LoaderCircle, Search, Upload } from 'lucide-react'
+import { LoaderCircle, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
+import {
+  assignUserRole,
+  deactivateUser,
+  fetchAllRoles,
+  fetchUsers,
+  restoreUser,
+  revokeUserRole,
+  suspendUser,
+  runStaffSyncAndWait,
+  type StaffSyncResult,
+} from '../api/access'
+import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
+import { ApiError } from '../api/client'
+import { useNotifications } from '../context/Notifications'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
 import { PageHeader } from '../components/patterns/PageHeader'
 import { Pagination } from '../components/patterns/Pagination'
 import { Drawer } from '../components/patterns/Drawer'
 import { EmptyState } from '../components/patterns/EmptyState'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
-import { Badge, Button, Input, Select, Skeleton } from '../components/ui'
+import { PageLoading } from '../components/patterns/PageLoading'
+import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
+import { Badge, Button, Input, Select } from '../components/ui'
 import {
-  accessRoles,
   isStaffUser,
   isVisitorUser,
   roleBadgeTone,
-  sampleUsers,
   sampleVisitors,
+  type AccessRole,
   type AdminUser,
   type DirectoryUser,
+  type UserRoleAssignment,
   type UserType,
   type UserStatus,
   type VisitorRecord,
@@ -41,23 +56,8 @@ const statusOptions = [
   { value: 'deactivated', label: 'Deactivated' },
 ]
 
-const roleFilterOptions = [
-  { value: 'all', label: 'All roles' },
-  ...accessRoles.map((role) => ({ value: role.slug, label: role.name })),
-]
-
 function initials(firstName: string, lastName: string) {
   return `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase()
-}
-
-function UsersSkeleton() {
-  return (
-    <div className="space-y-4" aria-hidden>
-      <Skeleton className="h-10 w-72" rounded="xl" />
-      <Skeleton className="h-10 w-full" rounded="xl" />
-      <Skeleton className="h-72 w-full" rounded="xl" />
-    </div>
-  )
 }
 
 function UserAvatar({
@@ -92,77 +92,119 @@ function TypeChip({ type }: { type: UserType }) {
   )
 }
 
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiError) return error.message
+  if (error instanceof Error) return error.message
+  return fallback
+}
+
 export function UsersPage() {
+  const { upsert } = useNotifications()
   const [loading, setLoading] = useState(true)
-  const [users, setUsers] = useState(sampleUsers)
+  const [syncing, setSyncing] = useState(false)
+  const [syncBanner, setSyncBanner] = useState<string | null>(null)
+  const [users, setUsers] = useState<AdminUser[]>([])
+  const [roles, setRoles] = useState<AccessRole[]>([])
+  const [total, setTotal] = useState(0)
   const [visitors] = useState(sampleVisitors)
   const [segment, setSegment] = useState<Segment>('staff')
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [status, setStatus] = useState('all')
   const [roleFilter, setRoleFilter] = useState('all')
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draftRoleSlug, setDraftRoleSlug] = useState('staff')
   const [draftScope, setDraftScope] = useState('global')
+  const [draftKitchenUuid, setDraftKitchenUuid] = useState('')
+  const [kitchens, setKitchens] = useState<Kitchen[]>([])
   const [statusConfirm, setStatusConfirm] = useState<{
     user: AdminUser
     next: UserStatus
   } | null>(null)
+  const [revokeConfirm, setRevokeConfirm] = useState<{
+    user: AdminUser
+    assignment: UserRoleAssignment
+  } | null>(null)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    const id = window.setTimeout(() => setLoading(false), 700)
+    const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
     return () => window.clearTimeout(id)
-  }, [])
+  }, [query])
 
   useEffect(() => {
     setPage(1)
-  }, [query, status, roleFilter, segment])
+  }, [debouncedQuery, status, roleFilter, segment])
 
-  const directory = useMemo<DirectoryUser[]>(
-    () => [...users, ...visitors],
-    [users, visitors],
+  useEffect(() => {
+    let cancelled = false
+    void Promise.all([fetchAllRoles(), fetchAllActiveKitchens()])
+      .then(([roleItems, kitchenItems]) => {
+        if (cancelled) return
+        setRoles(roleItems)
+        setKitchens(kitchenItems)
+        setDraftKitchenUuid((current) => current || kitchenItems[0]?.id || '')
+      })
+      .catch(() => {
+        /* role filter still usable with empty list */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (segment !== 'staff') {
+      setLoading(false)
+      return
+    }
+
+    let cancelled = false
+    setLoading(true)
+
+    void fetchUsers({
+      search: debouncedQuery || undefined,
+      status,
+      role: roleFilter,
+      page,
+      perPage: PAGE_SIZE,
+    })
+      .then((result) => {
+        if (cancelled) return
+        setUsers(result.users)
+        setTotal(result.meta.total)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setUsers([])
+        setTotal(0)
+        toast.error('Could not load staff', {
+          description: errorMessage(error, 'Kitchen API request failed.'),
+        })
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [debouncedQuery, status, roleFilter, page, segment])
+
+  const roleFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All roles' },
+      ...roles.map((role) => ({ value: role.slug, label: role.name })),
+    ],
+    [roles],
   )
 
-  const counts = useMemo(
-    () => ({
-      staff: users.length,
-      visitor: visitors.length,
-    }),
-    [users.length, visitors.length],
-  )
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    const pool =
-      segment === 'staff'
-        ? users
-        : visitors
-
-    return pool.filter((user) => {
-      if (isStaffUser(user)) {
-        if (status !== 'all' && user.status !== status) return false
-        if (
-          roleFilter !== 'all' &&
-          !user.roles.some((role) => role.roleSlug === roleFilter)
-        ) {
-          return false
-        }
-        if (!q) return true
-        const haystack = [
-          user.firstName,
-          user.lastName,
-          user.email,
-          user.employeeNumber,
-          user.jobTitle,
-          user.department,
-        ]
-          .join(' ')
-          .toLowerCase()
-        return haystack.includes(q)
-      }
-
-      if (!q) return true
-      const haystack = [
+  const filteredVisitors = useMemo(() => {
+    const q = debouncedQuery.toLowerCase()
+    if (!q) return visitors
+    return visitors.filter((user) =>
+      [
         user.firstName,
         user.lastName,
         user.email ?? '',
@@ -172,21 +214,32 @@ export function UsersPage() {
       ]
         .join(' ')
         .toLowerCase()
-      return haystack.includes(q)
-    })
-  }, [users, visitors, query, status, roleFilter, segment])
+        .includes(q),
+    )
+  }, [visitors, debouncedQuery])
 
-  const pageUsers = useMemo(() => {
+  const pageVisitors = useMemo(() => {
     const start = (page - 1) * PAGE_SIZE
-    return filtered.slice(start, start + PAGE_SIZE)
-  }, [filtered, page])
+    return filteredVisitors.slice(start, start + PAGE_SIZE)
+  }, [filteredVisitors, page])
+
+  const directory = useMemo<DirectoryUser[]>(
+    () => [...users, ...visitors],
+    [users, visitors],
+  )
+
+  const counts = useMemo(
+    () => ({
+      staff: total,
+      visitor: visitors.length,
+    }),
+    [total, visitors.length],
+  )
 
   const selected = directory.find((user) => user.id === selectedId) ?? null
   const selectedStaff = selected && isStaffUser(selected) ? selected : null
   const selectedVisitor =
     selected && isVisitorUser(selected) ? selected : null
-
-  const showImport = segment === 'staff'
 
   const columns = useMemo<DataTableColumn<DirectoryUser>[]>(() => {
     const userColumn: DataTableColumn<DirectoryUser> = {
@@ -298,54 +351,182 @@ export function UsersPage() {
   function openUser(user: DirectoryUser) {
     setSelectedId(user.id)
     if (isStaffUser(user)) {
-      setDraftRoleSlug(user.roles[0]?.roleSlug ?? 'staff')
-      setDraftScope(user.roles[0]?.scopeType ?? 'global')
+      const first = user.roles[0]
+      setDraftRoleSlug(first?.roleSlug ?? 'staff')
+      setDraftScope(first?.scopeType ?? 'global')
+      setDraftKitchenUuid(first?.kitchenId || kitchens[0]?.id || '')
     }
   }
 
-  function assignRole() {
-    if (!selectedStaff) return
-    const role = accessRoles.find((item) => item.slug === draftRoleSlug)
-    if (!role) return
-
-    const scopeLabel =
-      draftScope === 'global' ? 'Global' : 'Main Kitchen'
-
+  function replaceUser(next: AdminUser) {
     setUsers((current) =>
-      current.map((user) => {
-        if (user.id !== selectedStaff.id) return user
-        const withoutSame = user.roles.filter((r) => r.roleSlug !== role.slug)
-        return {
-          ...user,
-          roles: [
-            ...withoutSame,
-            {
-              roleSlug: role.slug,
-              roleName: role.name,
-              scopeType: draftScope as 'global' | 'kitchen',
-              scopeLabel,
-            },
-          ],
-        }
-      }),
+      current.map((user) => (user.id === next.id ? next : user)),
     )
-    toast.success('Role updated', {
-      description: `${role.name} · ${scopeLabel} assigned to ${selectedStaff.firstName}.`,
-    })
   }
 
-  function applyStatusChange() {
-    if (!statusConfirm) return
-    const { user, next } = statusConfirm
-    setUsers((current) =>
-      current.map((item) =>
-        item.id === user.id ? { ...item, status: next } : item,
-      ),
-    )
-    setStatusConfirm(null)
-    toast.success('User status updated', {
-      description: `${user.firstName} ${user.lastName} is now ${next}.`,
+  function publishSyncNotification(
+    result: Pick<StaffSyncResult, 'id' | 'status' | 'created' | 'updated' | 'deactivated' | 'error_message'>,
+  ) {
+    if (result.status === 'queued' || result.status === 'running') {
+      upsert({
+        id: `staff-sync-${result.id}`,
+        title: 'Staff sync in progress',
+        body: 'Pulling the latest directory from HRIS. This may take a moment.',
+        time: 'Just now',
+        read: false,
+        href: '/users',
+      })
+      setSyncBanner('Staff sync is running…')
+      return
+    }
+
+    if (result.status === 'failed') {
+      upsert({
+        id: `staff-sync-${result.id}`,
+        title: 'Staff sync failed',
+        body: result.error_message || 'HRIS sync could not complete.',
+        time: 'Just now',
+        read: false,
+        href: '/users',
+      })
+      setSyncBanner(null)
+      return
+    }
+
+    upsert({
+      id: `staff-sync-${result.id}`,
+      title: 'Staff sync completed',
+      body: `${result.created} created · ${result.updated} updated · ${result.deactivated} deactivated`,
+      time: 'Just now',
+      read: false,
+      href: '/users',
     })
+    setSyncBanner(null)
+  }
+
+  async function onSyncStaff() {
+    if (syncing) return
+    setSyncing(true)
+    setSyncBanner('Staff sync is running…')
+    toast.message('Staff sync started', {
+      description: 'Pulling the latest directory from HRIS…',
+    })
+    try {
+      const result = await runStaffSyncAndWait({
+        onUpdate: publishSyncNotification,
+      })
+      publishSyncNotification(result)
+
+      if (result.status === 'failed') {
+        toast.error('Sync failed', {
+          description: result.error_message || 'HRIS sync could not complete.',
+        })
+        return
+      }
+      if (result.status !== 'completed') {
+        toast.message('Sync still running', {
+          description: 'We’ll update the notification when it finishes.',
+        })
+        return
+      }
+      toast.success('Staff synced from HRIS', {
+        description: `${result.created} created · ${result.updated} updated · ${result.deactivated} deactivated`,
+      })
+      const refreshed = await fetchUsers({
+        search: debouncedQuery || undefined,
+        status,
+        role: roleFilter,
+        page,
+        perPage: PAGE_SIZE,
+      })
+      setUsers(refreshed.users)
+      setTotal(refreshed.meta.total)
+    } catch (error) {
+      setSyncBanner(null)
+      toast.error('Sync failed', {
+        description: errorMessage(error, 'HRIS sync could not complete.'),
+      })
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function assignRole() {
+    if (!selectedStaff || saving) return
+    const role = roles.find((item) => item.slug === draftRoleSlug)
+    if (!role) {
+      toast.error('Pick a role first')
+      return
+    }
+    if (draftScope === 'kitchen' && !draftKitchenUuid) {
+      toast.error('Pick a kitchen for kitchen scope')
+      return
+    }
+
+    setSaving(true)
+    try {
+      const next = await assignUserRole(selectedStaff.id, {
+        roleKey: role.slug,
+        scopeType: draftScope as 'global' | 'kitchen',
+        kitchenUuid:
+          draftScope === 'kitchen' ? draftKitchenUuid : undefined,
+      })
+      replaceUser(next)
+      toast.success('Role updated', {
+        description: `${role.name} assigned to ${selectedStaff.firstName}.`,
+      })
+    } catch (error) {
+      toast.error('Could not assign role', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function applyRevokeRole() {
+    if (!revokeConfirm || saving) return
+    const { user, assignment } = revokeConfirm
+    setSaving(true)
+    try {
+      const next = await revokeUserRole(user.id, assignment.id)
+      replaceUser(next)
+      setRevokeConfirm(null)
+      toast.success('Role revoked', {
+        description: `${assignment.roleName} removed from ${user.firstName}.`,
+      })
+    } catch (error) {
+      toast.error('Could not revoke role', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function applyStatusChange() {
+    if (!statusConfirm || saving) return
+    const { user, next } = statusConfirm
+    setSaving(true)
+    try {
+      const updated =
+        next === 'suspended'
+          ? await suspendUser(user.id)
+          : next === 'deactivated'
+            ? await deactivateUser(user.id)
+            : await restoreUser(user.id)
+      replaceUser(updated)
+      setStatusConfirm(null)
+      toast.success('User status updated', {
+        description: `${user.firstName} ${user.lastName} is now ${updated.status}.`,
+      })
+    } catch (error) {
+      toast.error('Could not update status', {
+        description: errorMessage(error, 'Kitchen-local status change failed.'),
+      })
+    } finally {
+      setSaving(false)
+    }
   }
 
   const segments: { id: Segment; label: string; count: number }[] = [
@@ -353,34 +534,49 @@ export function UsersPage() {
     { id: 'visitor', label: 'Visitors', count: counts.visitor },
   ]
 
+  const tableRows: DirectoryUser[] =
+    segment === 'staff' ? users : pageVisitors
+  const tableTotal = segment === 'staff' ? total : filteredVisitors.length
+
   return (
     <div className="space-y-6 animate-fade">
       <PageHeader
         title="Users"
         description="User directory — staff login accounts and counter visitors. Access roles apply to staff only."
         actions={
-          showImport ? (
-            <Link
-              to="/users/import"
-              className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-4 text-sm font-semibold text-white shadow-md transition hover:bg-brand-hover"
+          segment === 'staff' ? (
+            <Button
+              type="button"
+              className="h-10 rounded-full px-4"
+              disabled={syncing}
+              onClick={() => void onSyncStaff()}
             >
-              <Upload className="size-4" aria-hidden />
-              Import staffs
-            </Link>
+              {syncing ? (
+                <LoaderCircle className="size-4 animate-spin" aria-hidden />
+              ) : (
+                <RefreshCw className="size-4" aria-hidden />
+              )}
+              {syncing ? 'Syncing…' : 'Sync staff'}
+            </Button>
           ) : undefined
         }
       />
 
-      {loading ? (
-        <div className="relative">
-          <UsersSkeleton />
-          <div className="pointer-events-none absolute inset-x-0 top-24 flex justify-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface px-4 py-2 text-sm text-ink-muted shadow-md">
-              <LoaderCircle className="size-4 animate-spin text-brand" aria-hidden />
-              Loading directory…
-            </div>
-          </div>
+      {syncBanner ? (
+        <div
+          className="flex items-center gap-2 rounded-xl border border-brand/30 bg-brand-muted px-4 py-3 text-sm text-brand"
+          role="status"
+          aria-live="polite"
+        >
+          <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
+          {syncBanner}
         </div>
+      ) : null}
+
+      {loading && segment === 'staff' ? (
+        <PageLoading label="Loading directory…">
+          <ListPageSkeleton showTabs />
+        </PageLoading>
       ) : (
         <>
           <div
@@ -454,29 +650,30 @@ export function UsersPage() {
             ) : null}
           </div>
 
-          {filtered.length === 0 ? (
+          {tableRows.length === 0 ? (
             <EmptyState
               title="No users match these filters"
               description={
                 segment === 'visitor'
                   ? 'Visitors appear when kitchen logs counter orders.'
-                  : 'Clear search or import staff from the registry file.'
+                  : 'Sync staff from centre HRIS to populate the directory.'
               }
               action={
                 segment === 'staff' ? (
-                  <Link
-                    to="/users/import"
+                  <button
+                    type="button"
                     className="text-sm font-semibold text-brand hover:text-brand-hover"
+                    onClick={() => void onSyncStaff()}
                   >
-                    Open import
-                  </Link>
+                    Sync staff
+                  </button>
                 ) : undefined
               }
             />
           ) : (
             <DataTable
               columns={columns}
-              rows={pageUsers}
+              rows={tableRows}
               getRowId={(user) => user.id}
               onRowClick={openUser}
               minWidthClassName="min-w-[52rem]"
@@ -484,7 +681,7 @@ export function UsersPage() {
                 <Pagination
                   page={page}
                   pageSize={PAGE_SIZE}
-                  total={filtered.length}
+                  total={tableTotal}
                   onPageChange={setPage}
                 />
               }
@@ -512,11 +709,19 @@ export function UsersPage() {
         {selectedStaff ? (
           <StaffDrawerBody
             user={selectedStaff}
+            roles={roles}
+            kitchens={kitchens}
             draftRoleSlug={draftRoleSlug}
             draftScope={draftScope}
+            draftKitchenUuid={draftKitchenUuid}
+            saving={saving}
             onDraftRoleSlug={setDraftRoleSlug}
             onDraftScope={setDraftScope}
-            onAssignRole={assignRole}
+            onDraftKitchenUuid={setDraftKitchenUuid}
+            onAssignRole={() => void assignRole()}
+            onRevokeRole={(assignment) =>
+              setRevokeConfirm({ user: selectedStaff, assignment })
+            }
             onStatusChange={(next) =>
               setStatusConfirm({ user: selectedStaff, next })
             }
@@ -534,13 +739,33 @@ export function UsersPage() {
         }
         description={
           statusConfirm?.next === 'deactivated'
-            ? 'They will lose sign-in until reactivated. This does not delete the registry record.'
-            : 'Access follows their assigned roles when active.'
+            ? 'Kitchen-local only — Identity is unchanged. They lose Kitchen sign-in until restored.'
+            : 'Access follows their assigned roles when active. Status stays in Kitchen, not Identity.'
         }
-        confirmLabel="Update status"
+        confirmLabel={saving ? 'Updating…' : 'Update status'}
         tone={statusConfirm?.next === 'deactivated' ? 'danger' : 'brand'}
-        onCancel={() => setStatusConfirm(null)}
-        onConfirm={applyStatusChange}
+        onCancel={() => {
+          if (!saving) setStatusConfirm(null)
+        }}
+        onConfirm={() => void applyStatusChange()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(revokeConfirm)}
+        title="Revoke this role?"
+        description={
+          revokeConfirm
+            ? `${revokeConfirm.assignment.roleName} (${revokeConfirm.assignment.scopeLabel}) will be removed from ${revokeConfirm.user.firstName} ${revokeConfirm.user.lastName}.`
+            : null
+        }
+        confirmLabel={saving ? 'Revoking…' : 'Revoke role'}
+        cancelLabel="Keep role"
+        tone="danger"
+        busy={saving}
+        onCancel={() => {
+          if (!saving) setRevokeConfirm(null)
+        }}
+        onConfirm={() => void applyRevokeRole()}
       />
     </div>
   )
@@ -548,19 +773,31 @@ export function UsersPage() {
 
 function StaffDrawerBody({
   user,
+  roles,
+  kitchens,
   draftRoleSlug,
   draftScope,
+  draftKitchenUuid,
+  saving,
   onDraftRoleSlug,
   onDraftScope,
+  onDraftKitchenUuid,
   onAssignRole,
+  onRevokeRole,
   onStatusChange,
 }: {
   user: AdminUser
+  roles: AccessRole[]
+  kitchens: Kitchen[]
   draftRoleSlug: string
   draftScope: string
+  draftKitchenUuid: string
+  saving: boolean
   onDraftRoleSlug: (value: string) => void
   onDraftScope: (value: string) => void
+  onDraftKitchenUuid: (value: string) => void
   onAssignRole: () => void
+  onRevokeRole: (assignment: UserRoleAssignment) => void
   onStatusChange: (next: UserStatus) => void
 }) {
   return (
@@ -606,16 +843,31 @@ function StaffDrawerBody({
           ) : (
             user.roles.map((role) => (
               <li
-                key={`${role.roleSlug}-${role.scopeLabel}`}
+                key={role.id}
                 className="rounded-xl border border-border px-3 py-2.5 text-sm shadow-sm"
               >
-                <div className="flex items-center gap-2">
-                  <p className="font-medium text-ink">{role.roleName}</p>
-                  <Badge tone={roleBadgeTone(role.roleSlug)}>
-                    {role.roleSlug}
-                  </Badge>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium text-ink">{role.roleName}</p>
+                      <Badge tone={roleBadgeTone(role.roleSlug)}>
+                        {role.roleSlug}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      {role.scopeLabel}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-muted transition hover:bg-danger-muted hover:text-danger"
+                    aria-label={`Revoke ${role.roleName}`}
+                    disabled={saving}
+                    onClick={() => onRevokeRole(role)}
+                  >
+                    <X className="size-4" aria-hidden />
+                  </button>
                 </div>
-                <p className="mt-1 text-xs text-ink-muted">{role.scopeLabel}</p>
               </li>
             ))
           )}
@@ -627,7 +879,7 @@ function StaffDrawerBody({
         <Select
           label="Role"
           value={draftRoleSlug}
-          options={accessRoles.map((role) => ({
+          options={roles.map((role) => ({
             value: role.slug,
             label: role.name,
           }))}
@@ -644,12 +896,25 @@ function StaffDrawerBody({
           onChange={onDraftScope}
           fullWidth
         />
+        {draftScope === 'kitchen' ? (
+          <Select
+            label="Kitchen"
+            value={draftKitchenUuid}
+            options={kitchens.map((kitchen) => ({
+              value: kitchen.id,
+              label: kitchen.name,
+            }))}
+            onChange={onDraftKitchenUuid}
+            fullWidth
+          />
+        ) : null}
         <Button
           type="button"
           className="h-10 w-full rounded-xl"
+          disabled={saving || (draftScope === 'kitchen' && !draftKitchenUuid)}
           onClick={onAssignRole}
         >
-          Save assignment
+          {saving ? 'Saving…' : 'Save assignment'}
         </Button>
       </div>
 
@@ -659,6 +924,7 @@ function StaffDrawerBody({
             type="button"
             variant="secondary"
             className="rounded-xl"
+            disabled={saving}
             onClick={() => onStatusChange('suspended')}
           >
             Suspend
@@ -669,6 +935,7 @@ function StaffDrawerBody({
             type="button"
             variant="secondary"
             className="rounded-xl"
+            disabled={saving}
             onClick={() => onStatusChange('active')}
           >
             Reactivate
@@ -678,6 +945,7 @@ function StaffDrawerBody({
           <Button
             type="button"
             className="rounded-xl bg-danger hover:bg-[color-mix(in_srgb,var(--danger)_86%,#222)]"
+            disabled={saving}
             onClick={() => onStatusChange('deactivated')}
           >
             Deactivate
@@ -739,8 +1007,8 @@ function VisitorDrawerBody({ visitor }: { visitor: VisitorRecord }) {
       </dl>
 
       <div className="rounded-xl border border-border bg-canvas/50 px-4 py-3 text-sm text-ink-muted">
-        Visitors are not sign-in users. Role assignment and registry import do
-        not apply here.
+        Visitors are not sign-in users. Role assignment and HRIS sync do not
+        apply here.
       </div>
     </div>
   )

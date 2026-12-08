@@ -1,0 +1,223 @@
+import { clearIdentity, ensureIdentity, readIdentity } from '../auth/identity'
+
+const apiBase =
+  import.meta.env.VITE_KITCHEN_API_URL ?? 'http://localhost:8000/api/v1'
+const apiOrigin = new URL(apiBase, window.location.origin).origin
+
+export type ApiEnvelope<T> = {
+  status: 'success' | 'error'
+  message: string
+  data: T
+  meta?: Record<string, unknown>
+  errors?: Record<string, string[]>
+}
+
+export class ApiError extends Error {
+  status: number
+  errors: Record<string, string[]>
+
+  constructor(
+    message: string,
+    status: number,
+    errors: Record<string, string[]> = {},
+  ) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.errors = errors
+  }
+}
+
+/** In-memory flag: Kitchen SPA cookie session has been bootstrapped this page life. */
+let kitchenSessionReady = false
+let bootstrapInFlight: Promise<void> | null = null
+let csrfReady = false
+
+function readXsrfToken(): string | null {
+  const match = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)
+  if (!match?.[1]) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
+async function ensureCsrfCookie(): Promise<void> {
+  if (csrfReady && readXsrfToken()) return
+  const response = await fetch(`${apiOrigin}/sanctum/csrf-cookie`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  })
+  if (!response.ok) {
+    throw new ApiError('Could not start a secure Kitchen session.', response.status)
+  }
+  csrfReady = true
+}
+
+export function resetKitchenSessionFlag(): void {
+  kitchenSessionReady = false
+  csrfReady = false
+}
+
+export async function bootstrapKitchenSession(sub: string): Promise<void> {
+  await ensureCsrfCookie()
+  await requestRaw<{ authenticated: boolean; user_id: string }>(
+    '/auth/bootstrap',
+    {
+      method: 'POST',
+      json: { sub },
+      auth: false,
+    },
+  )
+  kitchenSessionReady = true
+}
+
+/** Ensure Identity is fresh and a Kitchen cookie session exists. */
+export async function ensureKitchenSession(): Promise<void> {
+  const identity = await ensureIdentity()
+  if (!identity) {
+    throw new ApiError('Sign in with POCCH first.', 401)
+  }
+
+  if (kitchenSessionReady) return
+
+  if (!bootstrapInFlight) {
+    bootstrapInFlight = bootstrapKitchenSession(identity.sub).finally(() => {
+      bootstrapInFlight = null
+    })
+  }
+  await bootstrapInFlight
+}
+
+export async function logoutKitchenSession(): Promise<void> {
+  try {
+    await ensureCsrfCookie()
+    await requestRaw<null>('/auth/logout', {
+      method: 'POST',
+      auth: false,
+    })
+  } catch {
+    /* still clear local state */
+  } finally {
+    resetKitchenSessionFlag()
+    clearIdentity()
+  }
+}
+
+export async function apiGet<T>(
+  path: string,
+  query?: Record<string, string | number | undefined | null>,
+): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
+  const qs = new URLSearchParams()
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined || value === null || value === '') continue
+      qs.set(key, String(value))
+    }
+  }
+  const suffix = qs.size > 0 ? `?${qs}` : ''
+  return request<T>(`${path}${suffix}`, { method: 'GET' })
+}
+
+export async function apiPost<T>(
+  path: string,
+  json?: unknown,
+): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
+  return request<T>(path, { method: 'POST', json })
+}
+
+export async function apiPatch<T>(
+  path: string,
+  json?: unknown,
+): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
+  return request<T>(path, { method: 'PATCH', json })
+}
+
+export async function apiDelete<T = null>(
+  path: string,
+): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
+  return request<T>(path, { method: 'DELETE' })
+}
+
+async function request<T>(
+  path: string,
+  init: { method: string; json?: unknown; auth?: boolean } = { method: 'GET' },
+): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
+  if (init.auth !== false) {
+    await ensureKitchenSession()
+  }
+  try {
+    return await requestRaw<T>(path, init)
+  } catch (error) {
+    if (
+      !(error instanceof ApiError) ||
+      error.status !== 401 ||
+      init.auth === false
+    ) {
+      throw error
+    }
+
+    // Session cookie may have expired — refresh Identity and re-bootstrap once.
+    resetKitchenSessionFlag()
+    const identity = await ensureIdentity()
+    if (!identity) {
+      clearIdentity()
+      throw error
+    }
+    await bootstrapKitchenSession(identity.sub)
+    return requestRaw<T>(path, init)
+  }
+}
+
+async function requestRaw<T>(
+  path: string,
+  init: { method: string; json?: unknown; auth?: boolean } = { method: 'GET' },
+): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
+  const method = init.method.toUpperCase()
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  }
+  if (init.json !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    await ensureCsrfCookie()
+    const xsrf = readXsrfToken()
+    if (xsrf) headers['X-XSRF-TOKEN'] = xsrf
+  }
+
+  const response = await fetch(`${apiBase}${path}`, {
+    method: init.method,
+    headers,
+    credentials: 'include',
+    body: init.json !== undefined ? JSON.stringify(init.json) : undefined,
+  })
+
+  let envelope: ApiEnvelope<T> | null = null
+  try {
+    envelope = (await response.json()) as ApiEnvelope<T>
+  } catch {
+    envelope = null
+  }
+
+  if (!response.ok || !envelope || envelope.status === 'error') {
+    if (response.status === 401 && !readIdentity()) {
+      clearIdentity()
+    }
+    throw new ApiError(
+      envelope?.message ?? `Request failed (${response.status})`,
+      response.status,
+      envelope?.errors ?? {},
+    )
+  }
+
+  return {
+    data: envelope.data,
+    meta: envelope.meta,
+    message: envelope.message,
+  }
+}

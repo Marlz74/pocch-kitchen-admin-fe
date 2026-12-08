@@ -31,23 +31,23 @@ export function Pagination({
   return (
     <div
       className={cn(
-        'flex flex-col gap-3 border-t border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between',
+        'flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border px-5 py-4',
         className,
       )}
     >
-      <p className="text-sm text-ink-muted">
+      <p className="min-w-0 text-sm text-ink-muted">
         Showing <span className="font-medium text-ink">{start}</span>–
         <span className="font-medium text-ink">{end}</span> of{' '}
         <span className="font-medium text-ink">{total}</span>
       </p>
 
-      <div className="flex items-center gap-1">
+      <div className="flex shrink-0 flex-wrap items-center gap-1">
         <button
           type="button"
           aria-label="Previous page"
           disabled={safePage <= 1}
           onClick={() => onPageChange(safePage - 1)}
-          className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl border border-border bg-surface text-ink shadow-sm transition hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl border border-border bg-surface text-ink shadow-sm transition hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-40"
         >
           <ChevronLeft className="size-4" aria-hidden />
         </button>
@@ -68,7 +68,7 @@ export function Pagination({
                 aria-current={item === safePage ? 'page' : undefined}
                 onClick={() => onPageChange(item)}
                 className={cn(
-                  'inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-sm font-semibold transition',
+                  'inline-flex size-9 cursor-pointer items-center justify-center rounded-xl text-sm font-semibold transition',
                   item === safePage
                     ? 'bg-brand text-white shadow-sm'
                     : 'border border-border bg-surface text-ink shadow-sm hover:bg-canvas',
@@ -85,7 +85,7 @@ export function Pagination({
           aria-label="Next page"
           disabled={safePage >= pageCount}
           onClick={() => onPageChange(safePage + 1)}
-          className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl border border-border bg-surface text-ink shadow-sm transition hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex size-9 cursor-pointer items-center justify-center rounded-xl border border-border bg-surface text-ink shadow-sm transition hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-40"
         >
           <ChevronRight className="size-4" aria-hidden />
         </button>

@@ -1,4 +1,4 @@
-/** Mock access data for Phase A admin UI — replace with API. */
+/** Access types + static fallbacks. Live Users/Roles pages load from Kitchen API. */
 
 export type UserStatus = 'active' | 'suspended' | 'deactivated'
 export type Portal = 'staff' | 'kitchen' | 'admin'
@@ -23,10 +23,12 @@ export type Permission = {
 }
 
 export type UserRoleAssignment = {
+  id: string
   roleSlug: string
   roleName: string
   scopeType: ScopeType
   scopeLabel: string
+  kitchenId?: string | null
 }
 
 export type AdminUser = {
@@ -96,7 +98,7 @@ export const permissionsCatalog: Permission[] = [
   { key: 'refunds.request', module: 'refunds', description: 'Request a refund' },
   { key: 'tickets.create', module: 'tickets', description: 'Open support tickets' },
   { key: 'tickets.manage', module: 'tickets', description: 'Manage tickets for scope' },
-  { key: 'users.manage', module: 'users', description: 'Manage users and registry import' },
+  { key: 'users.manage', module: 'users', description: 'Manage users and sync staff from HRIS' },
   { key: 'roles.manage', module: 'users', description: 'Manage roles and permissions' },
   { key: 'organisation.manage', module: 'organisation', description: 'Manage kitchens and delivery locations' },
   { key: 'settings.manage', module: 'settings', description: 'Manage system settings' },
@@ -204,7 +206,7 @@ export const accessRoles: AccessRole[] = [
     slug: 'staff',
     name: 'Staff',
     portal: 'staff',
-    description: 'Order meals, use wallet and packs, raise tickets. Default for imported registry.',
+    description: 'Order meals, use wallet and packs, raise tickets. Default for HRIS-synced staff.',
     isSystem: true,
     permissionKeys: [
       'orders.view_own',
@@ -231,7 +233,7 @@ export const sampleUsers: AdminUser[] = [
     status: 'active',
     lastLoginAt: '03 Dec 2026 · 09:12 AM',
     roles: [
-      { roleSlug: 'admin', roleName: 'Admin', scopeType: 'global', scopeLabel: 'Global' },
+      { id: 'ra4', roleSlug: 'admin', roleName: 'Admin', scopeType: 'global', scopeLabel: 'Global' },
     ],
   },
   {
@@ -246,7 +248,7 @@ export const sampleUsers: AdminUser[] = [
     status: 'active',
     lastLoginAt: '03 Dec 2026 · 08:40 AM',
     roles: [
-      { roleSlug: 'staff', roleName: 'Staff', scopeType: 'global', scopeLabel: 'Global' },
+      { id: 'ra5', roleSlug: 'staff', roleName: 'Staff', scopeType: 'global', scopeLabel: 'Global' },
     ],
   },
   {
@@ -262,6 +264,7 @@ export const sampleUsers: AdminUser[] = [
     lastLoginAt: '02 Dec 2026 · 01:15 PM',
     roles: [
       {
+        id: 'ra1',
         roleSlug: 'kitchen_staff',
         roleName: 'Kitchen staff',
         scopeType: 'kitchen',
@@ -281,7 +284,7 @@ export const sampleUsers: AdminUser[] = [
     status: 'active',
     lastLoginAt: '03 Dec 2026 · 07:55 AM',
     roles: [
-      { roleSlug: 'finance', roleName: 'Finance', scopeType: 'global', scopeLabel: 'Global' },
+      { id: 'ra6', roleSlug: 'finance', roleName: 'Finance', scopeType: 'global', scopeLabel: 'Global' },
     ],
   },
   {
@@ -296,7 +299,7 @@ export const sampleUsers: AdminUser[] = [
     status: 'suspended',
     lastLoginAt: '20 Nov 2026 · 11:02 AM',
     roles: [
-      { roleSlug: 'staff', roleName: 'Staff', scopeType: 'global', scopeLabel: 'Global' },
+      { id: 'ra7', roleSlug: 'staff', roleName: 'Staff', scopeType: 'global', scopeLabel: 'Global' },
     ],
   },
   {
@@ -312,6 +315,7 @@ export const sampleUsers: AdminUser[] = [
     lastLoginAt: '03 Dec 2026 · 06:30 AM',
     roles: [
       {
+        id: 'ra2',
         roleSlug: 'head_of_operations',
         roleName: 'Head of operations',
         scopeType: 'global',
@@ -332,6 +336,7 @@ export const sampleUsers: AdminUser[] = [
     lastLoginAt: '02 Dec 2026 · 05:45 PM',
     roles: [
       {
+        id: 'ra3',
         roleSlug: 'kitchen_manager',
         roleName: 'Kitchen manager',
         scopeType: 'kitchen',

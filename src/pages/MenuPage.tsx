@@ -1,0 +1,1299 @@
+import { useEffect, useId, useMemo, useState } from 'react'
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { toast } from 'sonner'
+import { ApiError } from '../api/client'
+import {
+  createCategory,
+  createMeal,
+  fetchAvailability,
+  fetchCategories,
+  fetchMeals,
+  updateCategory,
+  updateMeal,
+  upsertAvailability,
+  type Meal,
+  type MenuCategory,
+} from '../api/menu'
+import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
+import { emptyPageMeta, type PageMeta } from '../api/pagination'
+import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
+import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
+import { Drawer } from '../components/patterns/Drawer'
+import { EmptyState } from '../components/patterns/EmptyState'
+import { FormField } from '../components/patterns/FormField'
+import { PageHeader } from '../components/patterns/PageHeader'
+import { PageLoading } from '../components/patterns/PageLoading'
+import { Pagination } from '../components/patterns/Pagination'
+import {
+  BoardPageSkeleton,
+  ListPageSkeleton,
+} from '../components/patterns/pageSkeletons'
+import { Badge, Button, Input, Select, Switch } from '../components/ui'
+import { useWorkspaceScope } from '../context/WorkspaceScope'
+import { cn } from '../lib/cn'
+import {
+  formatNaira,
+  formatNairaInput,
+  koboToNairaInput,
+  nairaToKobo,
+  parseNairaInput,
+} from '../lib/money'
+
+type Tab = 'catalogue' | 'today'
+type StatusFilter = 'all' | 'active' | 'inactive'
+
+type MealFormState = {
+  name: string
+  categoryId: string
+  priceNaira: string
+  description: string
+  isActive: boolean
+}
+
+type DayRow = {
+  meal: Meal
+  portions: string
+  isAvailable: boolean
+  remaining: number | null
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiError) return error.message
+  if (error instanceof Error) return error.message
+  return fallback
+}
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10)
+}
+
+function shiftDate(iso: string, days: number) {
+  const date = new Date(`${iso}T12:00:00`)
+  date.setDate(date.getDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+
+function formatBoardDate(iso: string) {
+  return new Intl.DateTimeFormat('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(`${iso}T12:00:00`))
+}
+
+function emptyMealForm(categoryId = ''): MealFormState {
+  return {
+    name: '',
+    categoryId,
+    priceNaira: '1,500',
+    description: '',
+    isActive: true,
+  }
+}
+
+const CATALOGUE_PAGE_SIZE = 15
+const BOARD_PAGE_SIZE = 15
+const CATEGORY_PAGE_SIZE = 15
+
+export function MenuPage() {
+  const { kitchen: workspaceKitchen, setKitchen: setWorkspaceKitchen, kitchenLabel } =
+    useWorkspaceScope()
+  const [tab, setTab] = useState<Tab>('catalogue')
+  const [kitchens, setKitchens] = useState<Kitchen[]>([])
+  const [categories, setCategories] = useState<MenuCategory[]>([])
+  const [meals, setMeals] = useState<Meal[]>([])
+  const [mealMeta, setMealMeta] = useState<PageMeta>(emptyPageMeta(CATALOGUE_PAGE_SIZE))
+  const [mealPage, setMealPage] = useState(1)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+
+  const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [categoryFilter, setCategoryFilter] = useState('all')
+
+  const [mealDialogOpen, setMealDialogOpen] = useState(false)
+  const [editingMeal, setEditingMeal] = useState<Meal | null>(null)
+  const [mealForm, setMealForm] = useState<MealFormState>(emptyMealForm())
+
+  const [categoriesOpen, setCategoriesOpen] = useState(false)
+  const [managedCategories, setManagedCategories] = useState<MenuCategory[]>([])
+  const [categoryMeta, setCategoryMeta] = useState<PageMeta>(
+    emptyPageMeta(CATEGORY_PAGE_SIZE),
+  )
+  const [categoryPage, setCategoryPage] = useState(1)
+  const [categoryQuery, setCategoryQuery] = useState('')
+  const [debouncedCategoryQuery, setDebouncedCategoryQuery] = useState('')
+  const [newCategoryName, setNewCategoryName] = useState('')
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
+  const [editingCategoryName, setEditingCategoryName] = useState('')
+
+  const [confirmMeal, setConfirmMeal] = useState<{
+    meal: Meal
+    nextActive: boolean
+  } | null>(null)
+
+  const [boardDate, setBoardDate] = useState(todayIso)
+  const [boardPage, setBoardPage] = useState(1)
+  const [boardMeta, setBoardMeta] = useState<PageMeta>(emptyPageMeta(BOARD_PAGE_SIZE))
+  const [dayRows, setDayRows] = useState<DayRow[]>([])
+  const [boardDirty, setBoardDirty] = useState(false)
+  const [confirmSaveBoard, setConfirmSaveBoard] = useState(false)
+
+  const kitchenUuid = useMemo(() => {
+    if (workspaceKitchen === 'all') return kitchens[0]?.id ?? ''
+    return (
+      kitchens.find(
+        (k) =>
+          k.code.toLowerCase() === workspaceKitchen || k.id === workspaceKitchen,
+      )?.id ??
+      kitchens[0]?.id ??
+      ''
+    )
+  }, [kitchens, workspaceKitchen])
+
+  async function loadCategoryOptions(selectedId: string) {
+    const cats = await fetchCategories({
+      kitchen_uuid: selectedId,
+      perPage: 100,
+      page: 1,
+    })
+    setCategories(cats.items)
+    return cats.items
+  }
+
+  async function loadCatalogue(selectedId: string) {
+    const isActive =
+      statusFilter === 'all' ? undefined : statusFilter === 'active'
+    const mealResult = await fetchMeals({
+      kitchen_uuid: selectedId,
+      search: debouncedQuery || undefined,
+      category_uuid: categoryFilter === 'all' ? undefined : categoryFilter,
+      is_active: isActive,
+      page: mealPage,
+      perPage: CATALOGUE_PAGE_SIZE,
+    })
+    setMeals(mealResult.items)
+    setMealMeta(mealResult.meta)
+    return mealResult.items
+  }
+
+  async function loadBoard(selectedId: string, date: string) {
+    const [mealResult, availability] = await Promise.all([
+      fetchMeals({
+        kitchen_uuid: selectedId,
+        active_only: true,
+        page: boardPage,
+        perPage: BOARD_PAGE_SIZE,
+      }),
+      fetchAvailability({
+        kitchenUuid: selectedId,
+        availableOn: date,
+        perPage: 100,
+      }),
+    ])
+    const byMeal = new Map(availability.items.map((row) => [row.meal_id, row]))
+    setBoardMeta(mealResult.meta)
+    setDayRows(
+      mealResult.items.map((meal) => {
+        const slot = byMeal.get(meal.id)
+        return {
+          meal,
+          portions: String(slot?.portions_total ?? 0),
+          isAvailable: slot?.is_available ?? false,
+          remaining: slot ? slot.portions_remaining : null,
+        }
+      }),
+    )
+    setBoardDirty(false)
+  }
+
+  async function loadManagedCategories(selectedId: string) {
+    const result = await fetchCategories({
+      kitchen_uuid: selectedId,
+      search: debouncedCategoryQuery || undefined,
+      page: categoryPage,
+      perPage: CATEGORY_PAGE_SIZE,
+    })
+    setManagedCategories(result.items)
+    setCategoryMeta(result.meta)
+  }
+
+  async function load() {
+    setLoading(true)
+    try {
+      const kitchenList = await fetchAllActiveKitchens()
+      setKitchens(kitchenList)
+      const selected =
+        kitchenList.find(
+          (k) =>
+            k.id === kitchenUuid ||
+            k.code.toLowerCase() === workspaceKitchen,
+        ) ?? kitchenList[0]
+      if (!selected) {
+        setCategories([])
+        setMeals([])
+        setDayRows([])
+        return
+      }
+      if (workspaceKitchen === 'all') {
+        setWorkspaceKitchen(selected.code.toLowerCase())
+      }
+      await loadCategoryOptions(selected.id)
+      if (tab === 'catalogue') {
+        await loadCatalogue(selected.id)
+      } else {
+        await loadBoard(selected.id, boardDate)
+      }
+      if (categoriesOpen) {
+        await loadManagedCategories(selected.id)
+      }
+    } catch (error) {
+      toast.error('Could not load menu', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
+    return () => window.clearTimeout(id)
+  }, [query])
+
+  useEffect(() => {
+    const id = window.setTimeout(
+      () => setDebouncedCategoryQuery(categoryQuery.trim()),
+      300,
+    )
+    return () => window.clearTimeout(id)
+  }, [categoryQuery])
+
+  useEffect(() => {
+    setMealPage(1)
+  }, [debouncedQuery, statusFilter, categoryFilter, workspaceKitchen])
+
+  useEffect(() => {
+    setBoardPage(1)
+  }, [boardDate, workspaceKitchen])
+
+  useEffect(() => {
+    setCategoryPage(1)
+  }, [debouncedCategoryQuery, workspaceKitchen])
+
+  useEffect(() => {
+    void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    workspaceKitchen,
+    tab,
+    mealPage,
+    debouncedQuery,
+    statusFilter,
+    categoryFilter,
+    boardPage,
+    boardDate,
+  ])
+
+  useEffect(() => {
+    if (!categoriesOpen || !kitchenUuid) return
+    void loadManagedCategories(kitchenUuid).catch(() => {
+      /* keep last */
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categoriesOpen, categoryPage, debouncedCategoryQuery, kitchenUuid])
+
+  const boardSummary = useMemo(() => {
+    const on = dayRows.filter((row) => row.isAvailable).length
+    const soldOut = dayRows.filter(
+      (row) =>
+        row.isAvailable &&
+        row.remaining !== null &&
+        row.remaining <= 0,
+    ).length
+    const off = dayRows.length - on
+    return { on, soldOut, off }
+  }, [dayRows])
+
+  const boardGrouped = useMemo(() => {
+    const groups = new Map<string, DayRow[]>()
+    for (const row of dayRows) {
+      const key = row.meal.category_name || 'Uncategorised'
+      const list = groups.get(key) ?? []
+      list.push(row)
+      groups.set(key, list)
+    }
+    return [...groups.entries()]
+  }, [dayRows])
+
+  function openCreateMeal() {
+    const firstActive =
+      categories.find((c) => c.is_active)?.id ?? categories[0]?.id ?? ''
+    setEditingMeal(null)
+    setMealForm(emptyMealForm(firstActive))
+    setMealDialogOpen(true)
+  }
+
+  function openEditMeal(meal: Meal) {
+    setEditingMeal(meal)
+    setMealForm({
+      name: meal.name,
+      categoryId: meal.category_id,
+      priceNaira: koboToNairaInput(meal.price_kobo),
+      description: meal.description ?? '',
+      isActive: meal.is_active,
+    })
+    setMealDialogOpen(true)
+  }
+
+  async function onSaveMeal() {
+    if (!kitchenUuid || saving) return
+    if (!mealForm.name.trim()) {
+      toast.error('Enter a meal name')
+      return
+    }
+    if (!mealForm.categoryId) {
+      toast.error('Pick a category')
+      return
+    }
+    const naira = parseNairaInput(mealForm.priceNaira)
+    if (naira === null || naira < 0) {
+      toast.error('Enter a valid price')
+      return
+    }
+
+    setSaving(true)
+    try {
+      const payload = {
+        name: mealForm.name.trim(),
+        category_uuid: mealForm.categoryId,
+        description: mealForm.description.trim() || undefined,
+        price_kobo: nairaToKobo(naira),
+        is_active: mealForm.isActive,
+      }
+      if (editingMeal) {
+        await updateMeal(editingMeal.id, {
+          ...payload,
+          description: mealForm.description.trim() || null,
+        })
+        toast.success('Meal updated')
+      } else {
+        await createMeal({
+          kitchen_uuid: kitchenUuid,
+          ...payload,
+        })
+        toast.success('Meal added')
+      }
+      setMealDialogOpen(false)
+      setEditingMeal(null)
+      await load()
+    } catch (error) {
+      toast.error(editingMeal ? 'Could not update meal' : 'Could not add meal', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function applyMealStatus() {
+    if (!confirmMeal || saving) return
+    setSaving(true)
+    try {
+      await updateMeal(confirmMeal.meal.id, {
+        is_active: confirmMeal.nextActive,
+      })
+      toast.success(
+        confirmMeal.nextActive ? 'Meal activated' : 'Meal deactivated',
+      )
+      setConfirmMeal(null)
+      await load()
+    } catch (error) {
+      toast.error('Could not update meal', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function refreshCategories() {
+    if (!kitchenUuid) return
+    await Promise.all([
+      loadCategoryOptions(kitchenUuid),
+      loadManagedCategories(kitchenUuid),
+    ])
+  }
+
+  async function onAddCategory() {
+    if (!kitchenUuid || !newCategoryName.trim() || saving) return
+    setSaving(true)
+    try {
+      await createCategory({
+        kitchen_uuid: kitchenUuid,
+        name: newCategoryName.trim(),
+      })
+      setNewCategoryName('')
+      toast.success('Category added')
+      await refreshCategories()
+      await load()
+    } catch (error) {
+      toast.error('Could not add category', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function onSaveCategoryName(category: MenuCategory) {
+    if (!editingCategoryName.trim() || saving) return
+    setSaving(true)
+    try {
+      await updateCategory(category.id, {
+        name: editingCategoryName.trim(),
+      })
+      setEditingCategoryId(null)
+      toast.success('Category updated')
+      await refreshCategories()
+      await load()
+    } catch (error) {
+      toast.error('Could not update category', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function onToggleCategory(category: MenuCategory) {
+    setSaving(true)
+    try {
+      await updateCategory(category.id, { is_active: !category.is_active })
+      toast.success(
+        category.is_active ? 'Category deactivated' : 'Category activated',
+      )
+      await refreshCategories()
+      await load()
+    } catch (error) {
+      toast.error('Could not update category', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function updateDayRow(mealId: string, patch: Partial<DayRow>) {
+    setDayRows((current) =>
+      current.map((row) =>
+        row.meal.id === mealId ? { ...row, ...patch } : row,
+      ),
+    )
+    setBoardDirty(true)
+  }
+
+  async function onSaveBoard() {
+    if (!kitchenUuid || dayRows.length === 0 || saving) return
+    setSaving(true)
+    try {
+      await upsertAvailability({
+        available_on: boardDate,
+        items: dayRows.map((row) => ({
+          meal_uuid: row.meal.id,
+          portions_total: row.isAvailable
+            ? Math.max(0, Number(row.portions || 0))
+            : 0,
+          is_available: row.isAvailable,
+        })),
+      })
+      toast.success('Availability saved')
+      setConfirmSaveBoard(false)
+      setBoardDirty(false)
+      await loadBoard(kitchenUuid, boardDate)
+    } catch (error) {
+      toast.error('Could not save availability', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function requestDateChange(next: string) {
+    if (boardDirty) {
+      const leave = window.confirm(
+        'You have unsaved availability changes. Leave without saving?',
+      )
+      if (!leave) return
+    }
+    setBoardDate(next)
+  }
+
+  const mealColumns: DataTableColumn<Meal>[] = [
+    {
+      id: 'meal',
+      header: 'Meal',
+      cell: (row) => (
+        <div>
+          <p className="font-medium text-ink">{row.name}</p>
+          {row.description ? (
+            <p className="mt-0.5 line-clamp-1 text-xs text-ink-muted">
+              {row.description}
+            </p>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: 'category',
+      header: 'Category',
+      cell: (row) => (
+        <Badge tone="neutral" className="font-medium">
+          {row.category_name}
+        </Badge>
+      ),
+    },
+    {
+      id: 'price',
+      header: 'Price',
+      className: 'tabular-nums',
+      cell: (row) => formatNaira(row.price_kobo),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (row) => (
+        <Badge tone={row.is_active ? 'success' : 'neutral'}>
+          {row.is_active ? 'Active' : 'Inactive'}
+        </Badge>
+      ),
+    },
+    {
+      id: 'actions',
+      header: '',
+      cell: (row) => (
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-9 rounded-xl px-3"
+            onClick={() => openEditMeal(row)}
+          >
+            Edit
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            className={
+              row.is_active
+                ? 'h-9 rounded-xl border-warn/30 bg-warn-muted px-3 text-warn hover:border-warn/50'
+                : 'h-9 rounded-xl border-success/30 bg-success-muted px-3 text-success hover:border-success/50'
+            }
+            onClick={() =>
+              setConfirmMeal({ meal: row, nextActive: !row.is_active })
+            }
+          >
+            {row.is_active ? 'Deactivate' : 'Activate'}
+          </Button>
+        </div>
+      ),
+    },
+  ]
+
+  return (
+    <div className="space-y-6 animate-fade">
+      <PageHeader
+        title="Menu"
+        description={`${kitchenLabel} — catalogue and daily availability.`}
+        actions={
+          tab === 'catalogue' ? (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-10 shrink-0 whitespace-nowrap rounded-full px-4"
+                disabled={!kitchenUuid}
+                onClick={() => setCategoriesOpen(true)}
+              >
+                Manage categories
+              </Button>
+              <Button
+                type="button"
+                className="h-10 shrink-0 whitespace-nowrap rounded-full px-4"
+                disabled={!kitchenUuid || categories.length === 0}
+                onClick={openCreateMeal}
+              >
+                <Plus className="size-4 shrink-0" aria-hidden />
+                Add meal
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              className="h-10 shrink-0 whitespace-nowrap rounded-full px-4"
+              disabled={!kitchenUuid || dayRows.length === 0 || !boardDirty}
+              onClick={() => setConfirmSaveBoard(true)}
+            >
+              {saving ? 'Saving…' : 'Save availability'}
+            </Button>
+          )
+        }
+      />
+
+      {loading ? (
+        <PageLoading label="Loading menu…">
+          {tab === 'today' ? (
+            <BoardPageSkeleton />
+          ) : (
+            <ListPageSkeleton showTabs />
+          )}
+        </PageLoading>
+      ) : !kitchenUuid ? (
+        <EmptyState
+          title="No active kitchen"
+          description="Create a kitchen under Organisation first."
+        />
+      ) : (
+        <>
+          <div
+            role="tablist"
+            aria-label="Menu sections"
+            className="inline-flex rounded-full border border-border bg-surface p-1 shadow-sm"
+          >
+            {(
+              [
+                { id: 'catalogue' as const, label: 'Catalogue' },
+                { id: 'today' as const, label: 'Today’s board' },
+              ] as const
+            ).map((item) => {
+              const active = tab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(item.id)}
+                  className={cn(
+                    'cursor-pointer rounded-full px-4 py-2 text-sm font-semibold transition',
+                    active
+                      ? 'bg-ink text-white'
+                      : 'text-ink-muted hover:text-ink',
+                  )}
+                >
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {tab === 'catalogue' ? (
+            <div className="space-y-4">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search meals…"
+                  className="h-10 max-w-md rounded-full shadow-sm"
+                  aria-label="Search meals"
+                />
+                <Select
+                  label="Status"
+                  value={statusFilter}
+                  options={[
+                    { value: 'all', label: 'All statuses' },
+                    { value: 'active', label: 'Active' },
+                    { value: 'inactive', label: 'Inactive' },
+                  ]}
+                  onChange={(value) => setStatusFilter(value as StatusFilter)}
+                />
+                <Select
+                  label="Category"
+                  value={categoryFilter}
+                  options={[
+                    { value: 'all', label: 'All categories' },
+                    ...categories.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                    })),
+                  ]}
+                  onChange={setCategoryFilter}
+                />
+              </div>
+
+              {categories.length === 0 ? (
+                <EmptyState
+                  title="No categories yet"
+                  description="Create a category before adding meals."
+                  action={
+                    <button
+                      type="button"
+                      className="text-sm font-semibold text-brand hover:text-brand-hover"
+                      onClick={() => setCategoriesOpen(true)}
+                    >
+                      Manage categories
+                    </button>
+                  }
+                />
+              ) : meals.length === 0 ? (
+                <EmptyState
+                  title={
+                    debouncedQuery || statusFilter !== 'all' || categoryFilter !== 'all'
+                      ? 'No meals match'
+                      : 'No meals yet'
+                  }
+                  description={
+                    debouncedQuery || statusFilter !== 'all' || categoryFilter !== 'all'
+                      ? 'Try another search or filter.'
+                      : 'Add your first meal for this kitchen.'
+                  }
+                  action={
+                    !debouncedQuery && statusFilter === 'all' && categoryFilter === 'all' ? (
+                      <button
+                        type="button"
+                        className="text-sm font-semibold text-brand hover:text-brand-hover"
+                        onClick={openCreateMeal}
+                      >
+                        Add meal
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <DataTable
+                  columns={mealColumns}
+                  rows={meals}
+                  getRowId={(row) => row.id}
+                  footer={
+                    <Pagination
+                      page={mealMeta.currentPage}
+                      pageSize={mealMeta.perPage}
+                      total={mealMeta.total}
+                      onPageChange={setMealPage}
+                    />
+                  }
+                />
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-md sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="size-9 rounded-xl p-0"
+                    aria-label="Previous day"
+                    onClick={() => requestDateChange(shiftDate(boardDate, -1))}
+                  >
+                    <ChevronLeft className="size-4" />
+                  </Button>
+                  <div>
+                    <p className="text-sm font-semibold text-ink">
+                      {formatBoardDate(boardDate)}
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      {boardDate === todayIso() ? 'Today' : 'Selected day'}
+                      {boardDirty ? ' · Unsaved changes' : ''}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="size-9 rounded-xl p-0"
+                    aria-label="Next day"
+                    onClick={() => requestDateChange(shiftDate(boardDate, 1))}
+                  >
+                    <ChevronRight className="size-4" />
+                  </Button>
+                  <Input
+                    type="date"
+                    value={boardDate}
+                    onChange={(e) => {
+                      if (e.target.value) requestDateChange(e.target.value)
+                    }}
+                    className="ml-2 h-9 w-auto rounded-xl"
+                    aria-label="Pick date"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Badge tone="success">On menu · {boardSummary.on}</Badge>
+                  <Badge tone="warn">Sold out · {boardSummary.soldOut}</Badge>
+                  <Badge tone="neutral">Off · {boardSummary.off}</Badge>
+                </div>
+              </div>
+
+              {dayRows.length === 0 ? (
+                <EmptyState
+                  title="No active meals"
+                  description="Activate meals in Catalogue before setting availability."
+                  action={
+                    <button
+                      type="button"
+                      className="text-sm font-semibold text-brand hover:text-brand-hover"
+                      onClick={() => setTab('catalogue')}
+                    >
+                      Go to Catalogue
+                    </button>
+                  }
+                />
+              ) : (
+                <div className="space-y-5">
+                  {boardGrouped.map(([categoryName, rows]) => (
+                    <section
+                      key={categoryName}
+                      className="overflow-hidden rounded-xl border border-border bg-surface shadow-md"
+                    >
+                      <div className="border-b border-border bg-[var(--table-head)] px-4 py-3">
+                        <h2 className="text-sm font-semibold text-ink">
+                          {categoryName}
+                        </h2>
+                      </div>
+                      <ul className="divide-y divide-border">
+                        {rows.map((row) => {
+                          const soldOut =
+                            row.isAvailable &&
+                            row.remaining !== null &&
+                            row.remaining <= 0
+                          return (
+                            <li
+                              key={row.meal.id}
+                              className="grid gap-4 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_9.5rem_5.5rem_4.5rem] sm:items-center"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="font-medium text-ink">
+                                    {row.meal.name}
+                                  </p>
+                                  {soldOut ? (
+                                    <Badge tone="warn">Sold out</Badge>
+                                  ) : null}
+                                </div>
+                                <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
+                                  {formatNaira(row.meal.price_kobo)}
+                                </p>
+                              </div>
+
+                              <Switch
+                                id={`avail-${row.meal.id}`}
+                                checked={row.isAvailable}
+                                ariaLabel={`${row.meal.name} on menu`}
+                                onLabel="On"
+                                offLabel="Off"
+                                onCheckedChange={(checked) =>
+                                  updateDayRow(row.meal.id, {
+                                    isAvailable: checked,
+                                    portions: checked
+                                      ? row.portions === '0'
+                                        ? '20'
+                                        : row.portions
+                                      : '0',
+                                  })
+                                }
+                              />
+
+                              <div className="flex flex-col gap-1">
+                                <label
+                                  htmlFor={`portions-${row.meal.id}`}
+                                  className="text-xs font-medium text-ink-muted"
+                                >
+                                  Portions
+                                </label>
+                                <Input
+                                  id={`portions-${row.meal.id}`}
+                                  value={row.portions}
+                                  disabled={!row.isAvailable}
+                                  onChange={(e) =>
+                                    updateDayRow(row.meal.id, {
+                                      portions: e.target.value.replace(/\D/g, ''),
+                                    })
+                                  }
+                                  className="h-9 w-full rounded-xl tabular-nums"
+                                  inputMode="numeric"
+                                />
+                              </div>
+
+                              <div
+                                className={cn(
+                                  'flex flex-col gap-1',
+                                  !row.isAvailable && 'opacity-50',
+                                )}
+                              >
+                                <p className="text-xs font-medium text-ink-muted">
+                                  Left
+                                </p>
+                                <p className="flex h-9 items-center text-sm font-semibold tabular-nums text-ink">
+                                  {!row.isAvailable || row.remaining === null
+                                    ? '—'
+                                    : row.remaining}
+                                </p>
+                              </div>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </section>
+                  ))}
+                  <Pagination
+                    page={boardMeta.currentPage}
+                    pageSize={boardMeta.perPage}
+                    total={boardMeta.total}
+                    onPageChange={(next) => {
+                      if (boardDirty) {
+                        const leave = window.confirm(
+                          'You have unsaved availability changes. Leave without saving?',
+                        )
+                        if (!leave) return
+                      }
+                      setBoardPage(next)
+                    }}
+                    className="rounded-xl border border-border bg-surface"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      <MealDialog
+        open={mealDialogOpen}
+        editing={Boolean(editingMeal)}
+        form={mealForm}
+        categories={categories}
+        saving={saving}
+        onChange={setMealForm}
+        onClose={() => {
+          if (!saving) {
+            setMealDialogOpen(false)
+            setEditingMeal(null)
+          }
+        }}
+        onSave={() => void onSaveMeal()}
+      />
+
+      <Drawer
+        open={categoriesOpen}
+        title="Categories"
+        description="Group meals for this kitchen."
+        onClose={() => {
+          if (!saving) setCategoriesOpen(false)
+        }}
+      >
+        <div className="space-y-5">
+          <div className="space-y-3 rounded-xl border border-border bg-canvas/50 p-4">
+            <h3 className="text-sm font-semibold text-ink">Add category</h3>
+            <FormField label="Name" htmlFor="new-category">
+              <Input
+                id="new-category"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder="Mains"
+                className="h-10 rounded-xl"
+              />
+            </FormField>
+            <Button
+              type="button"
+              className="h-10 w-full rounded-xl"
+              disabled={saving || !newCategoryName.trim()}
+              onClick={() => void onAddCategory()}
+            >
+              {saving ? 'Saving…' : 'Add category'}
+            </Button>
+          </div>
+
+          <Input
+            value={categoryQuery}
+            onChange={(e) => setCategoryQuery(e.target.value)}
+            placeholder="Search categories…"
+            className="h-10 rounded-full shadow-sm"
+            aria-label="Search categories"
+          />
+
+          {managedCategories.length === 0 ? (
+            <p className="text-sm text-ink-muted">No categories yet.</p>
+          ) : (
+            <ul className="space-y-2">
+              {managedCategories.map((category) => {
+                const mealCount = category.meal_count ?? 0
+                const editing = editingCategoryId === category.id
+                return (
+                  <li
+                    key={category.id}
+                    className="rounded-xl border border-border px-3 py-3 shadow-sm"
+                  >
+                    {editing ? (
+                      <div className="space-y-2">
+                        <Input
+                          value={editingCategoryName}
+                          onChange={(e) =>
+                            setEditingCategoryName(e.target.value)
+                          }
+                          className="h-9 rounded-xl"
+                          autoFocus
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="h-9 flex-1 rounded-xl"
+                            onClick={() => setEditingCategoryId(null)}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="button"
+                            className="h-9 flex-1 rounded-xl"
+                            disabled={saving}
+                            onClick={() => void onSaveCategoryName(category)}
+                          >
+                            Save
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-medium text-ink">{category.name}</p>
+                          <p className="mt-1 text-xs text-ink-muted">
+                            {mealCount} meal{mealCount === 1 ? '' : 's'}
+                          </p>
+                          <Badge
+                            tone={category.is_active ? 'success' : 'neutral'}
+                            className="mt-2"
+                          >
+                            {category.is_active ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </div>
+                        <div className="flex flex-col gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="h-8 rounded-xl px-3"
+                            onClick={() => {
+                              setEditingCategoryId(category.id)
+                              setEditingCategoryName(category.name)
+                            }}
+                          >
+                            Rename
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className={
+                              category.is_active
+                                ? 'h-8 rounded-xl border-warn/30 bg-warn-muted px-3 text-warn'
+                                : 'h-8 rounded-xl border-success/30 bg-success-muted px-3 text-success'
+                            }
+                            disabled={saving}
+                            onClick={() => void onToggleCategory(category)}
+                          >
+                            {category.is_active ? 'Deactivate' : 'Activate'}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+
+          {categoryMeta.total > 0 ? (
+            <Pagination
+              page={categoryMeta.currentPage}
+              pageSize={categoryMeta.perPage}
+              total={categoryMeta.total}
+              onPageChange={setCategoryPage}
+              className="rounded-xl border border-border"
+            />
+          ) : null}
+        </div>
+      </Drawer>
+
+      <ConfirmDialog
+        open={Boolean(confirmMeal)}
+        title={
+          confirmMeal?.nextActive
+            ? `Activate ${confirmMeal.meal.name}?`
+            : confirmMeal
+              ? `Deactivate ${confirmMeal.meal.name}?`
+              : 'Confirm'
+        }
+        description={
+          confirmMeal?.nextActive
+            ? 'It will appear on Today’s board for availability.'
+            : 'It will leave Today’s board until activated again. Existing orders are unchanged.'
+        }
+        confirmLabel={confirmMeal?.nextActive ? 'Activate' : 'Deactivate'}
+        tone={confirmMeal?.nextActive ? 'brand' : 'danger'}
+        busy={saving}
+        onCancel={() => {
+          if (!saving) setConfirmMeal(null)
+        }}
+        onConfirm={() => void applyMealStatus()}
+      />
+
+      <ConfirmDialog
+        open={confirmSaveBoard}
+        title="Save availability?"
+        description={`This updates portions and on-menu status for ${formatBoardDate(boardDate)}. Remaining counts reset to the new totals.`}
+        confirmLabel="Save availability"
+        tone="brand"
+        busy={saving}
+        onCancel={() => {
+          if (!saving) setConfirmSaveBoard(false)
+        }}
+        onConfirm={() => void onSaveBoard()}
+      />
+    </div>
+  )
+}
+
+function MealDialog({
+  open,
+  editing,
+  form,
+  categories,
+  saving,
+  onChange,
+  onClose,
+  onSave,
+}: {
+  open: boolean
+  editing: boolean
+  form: MealFormState
+  categories: MenuCategory[]
+  saving: boolean
+  onChange: (next: MealFormState) => void
+  onClose: () => void
+  onSave: () => void
+}) {
+  const titleId = useId()
+
+  useEffect(() => {
+    if (!open) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !saving) onClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = previous
+    }
+  }, [open, saving, onClose])
+
+  if (!open) return null
+
+  const activeCategories = categories.filter((c) => c.is_active || c.id === form.categoryId)
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+      <button
+        type="button"
+        aria-label="Dismiss dialog"
+        className="absolute inset-0 bg-ink/40 backdrop-blur-[2px]"
+        onClick={onClose}
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative z-10 w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-lg animate-rise"
+      >
+        <h2 id={titleId} className="text-lg font-semibold text-ink">
+          {editing ? 'Edit meal' : 'Add meal'}
+        </h2>
+        <p className="mt-1 text-sm text-ink-muted">
+          Name, category, and base price for the catalogue.
+        </p>
+
+        <div className="mt-5 space-y-4">
+          <FormField label="Name" htmlFor="meal-name" required>
+            <Input
+              id="meal-name"
+              value={form.name}
+              onChange={(e) => onChange({ ...form, name: e.target.value })}
+              placeholder="Jollof rice"
+              className="h-10 rounded-xl"
+              autoFocus
+            />
+          </FormField>
+          <Select
+            label="Category"
+            value={form.categoryId}
+            options={activeCategories.map((c) => ({
+              value: c.id,
+              label: c.name,
+            }))}
+            onChange={(value) => onChange({ ...form, categoryId: value })}
+            fullWidth
+          />
+          <FormField label="Price (₦)" htmlFor="meal-price" required>
+            <Input
+              id="meal-price"
+              value={form.priceNaira}
+              onChange={(e) =>
+                onChange({
+                  ...form,
+                  priceNaira: formatNairaInput(e.target.value),
+                })
+              }
+              className="h-10 rounded-xl tabular-nums"
+              inputMode="numeric"
+              placeholder="1,500"
+              autoComplete="off"
+            />
+          </FormField>
+          <FormField label="Description" htmlFor="meal-description">
+            <Input
+              id="meal-description"
+              value={form.description}
+              onChange={(e) =>
+                onChange({ ...form, description: e.target.value })
+              }
+              placeholder="Optional short note"
+              className="h-10 rounded-xl"
+            />
+          </FormField>
+          <label className="flex cursor-pointer items-center gap-3 text-sm text-ink">
+            <input
+              type="checkbox"
+              className="size-4 rounded border-border"
+              checked={form.isActive}
+              onChange={(e) =>
+                onChange({ ...form, isActive: e.target.checked })
+              }
+            />
+            Active — appears on Today’s board
+          </label>
+        </div>
+
+        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button
+            type="button"
+            variant="secondary"
+            className="rounded-xl"
+            disabled={saving}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            className="rounded-xl"
+            disabled={saving || !form.name.trim() || !form.categoryId}
+            onClick={onSave}
+          >
+            {saving ? 'Saving…' : editing ? 'Save changes' : 'Add meal'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}

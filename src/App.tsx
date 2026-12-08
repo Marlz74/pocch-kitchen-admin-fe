@@ -5,8 +5,10 @@ import { DashboardPage } from './pages/DashboardPage'
 import { AuthCallbackPage } from './pages/AuthCallbackPage'
 import { LoginPage } from './pages/LoginPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
+import { MenuPage } from './pages/MenuPage'
+import { OrdersPage } from './pages/OrdersPage'
+import { OrganisationPage } from './pages/OrganisationPage'
 import { RolesPage } from './pages/RolesPage'
-import { UsersImportPage } from './pages/UsersImportPage'
 import { UsersPage } from './pages/UsersPage'
 
 export default function App() {
@@ -19,24 +21,8 @@ export default function App() {
 
         <Route element={<AppShell />}>
           <Route path="/dashboard" element={<DashboardPage />} />
-          <Route
-            path="/orders"
-            element={
-              <PlaceholderPage
-                title="Orders"
-                description="Staff and counter order activity across kitchens."
-              />
-            }
-          />
-          <Route
-            path="/menu"
-            element={
-              <PlaceholderPage
-                title="Menu"
-                description="Meals, categories, and daily availability."
-              />
-            }
-          />
+          <Route path="/orders" element={<OrdersPage />} />
+          <Route path="/menu" element={<MenuPage />} />
           <Route
             path="/pricing"
             element={
@@ -65,17 +51,9 @@ export default function App() {
             }
           />
           <Route path="/users" element={<UsersPage />} />
-          <Route path="/users/import" element={<UsersImportPage />} />
+          <Route path="/users/import" element={<Navigate to="/users" replace />} />
           <Route path="/roles" element={<RolesPage />} />
-          <Route
-            path="/organisation"
-            element={
-              <PlaceholderPage
-                title="Organisation"
-                description="Kitchens, delivery locations, and POS terminals."
-              />
-            }
-          />
+          <Route path="/organisation" element={<OrganisationPage />} />
           <Route
             path="/settings"
             element={

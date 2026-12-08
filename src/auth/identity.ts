@@ -7,6 +7,8 @@ const storageKey = 'kitchen.identity'
 const verifierKey = 'kitchen.pkce'
 const stateKey = 'kitchen.oidc.state'
 const authMessageSource = 'kitchen-admin-auth'
+/** Refresh access token this many ms before expiry. */
+const accessSkewMs = 60_000
 
 export type KitchenIdentity = {
   sub: string
@@ -32,29 +34,134 @@ type AuthErrorMessage = {
 
 type AuthMessage = AuthSuccessMessage | AuthErrorMessage
 
-export function readIdentity(): KitchenIdentity | null {
-  const raw = sessionStorage.getItem(storageKey)
-  if (!raw) return null
+function readStoredRaw(): string | null {
+  const fromLocal = localStorage.getItem(storageKey)
+  if (fromLocal) return fromLocal
 
+  // One-time migrate from older sessionStorage sessions (per-tab).
+  const legacy = sessionStorage.getItem(storageKey)
+  if (legacy) {
+    localStorage.setItem(storageKey, legacy)
+    sessionStorage.removeItem(storageKey)
+    return legacy
+  }
+  return null
+}
+
+function parseIdentity(raw: string): KitchenIdentity | null {
   try {
     const parsed = JSON.parse(raw) as KitchenIdentity
-    if (!parsed.sub || !parsed.accessToken || parsed.expiresAt <= Date.now()) {
-      sessionStorage.removeItem(storageKey)
+    if (
+      !parsed.sub ||
+      !parsed.accessToken ||
+      !parsed.refreshToken ||
+      typeof parsed.expiresAt !== 'number'
+    ) {
       return null
     }
     return parsed
   } catch {
-    sessionStorage.removeItem(storageKey)
     return null
   }
 }
 
+/** Sync read for UI gates. Does not wipe on access expiry (refresh handles that). */
+export function readIdentity(): KitchenIdentity | null {
+  const raw = readStoredRaw()
+  if (!raw) return null
+  const parsed = parseIdentity(raw)
+  if (!parsed) {
+    clearIdentity()
+    return null
+  }
+  return parsed
+}
+
 export function clearIdentity(): void {
+  localStorage.removeItem(storageKey)
   sessionStorage.removeItem(storageKey)
 }
 
 function persistIdentity(identity: KitchenIdentity): void {
-  sessionStorage.setItem(storageKey, JSON.stringify(identity))
+  localStorage.setItem(storageKey, JSON.stringify(identity))
+  sessionStorage.removeItem(storageKey)
+}
+
+function accessTokenFresh(identity: KitchenIdentity): boolean {
+  return identity.expiresAt > Date.now() + accessSkewMs
+}
+
+let refreshInFlight: Promise<KitchenIdentity | null> | null = null
+
+/**
+ * Ensure Identity access token is usable, refreshing via OIDC refresh_token when needed.
+ * Shared in-flight promise so parallel API calls only refresh once.
+ */
+export async function ensureIdentity(): Promise<KitchenIdentity | null> {
+  const current = readIdentity()
+  if (!current) return null
+  if (accessTokenFresh(current)) return current
+  return refreshIdentity(current)
+}
+
+async function refreshIdentity(
+  current: KitchenIdentity,
+): Promise<KitchenIdentity | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const response = await fetch(new URL('/oauth/token', issuer), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            client_id: clientId,
+            refresh_token: current.refreshToken,
+          }),
+        })
+
+        if (!response.ok) {
+          clearIdentity()
+          return null
+        }
+
+        const tokens = (await response.json()) as {
+          access_token: string
+          id_token?: string
+          refresh_token?: string
+          expires_in: number
+        }
+
+        const next: KitchenIdentity = {
+          ...current,
+          accessToken: tokens.access_token,
+          refreshToken: tokens.refresh_token || current.refreshToken,
+          expiresAt: Date.now() + tokens.expires_in * 1000,
+        }
+
+        if (tokens.id_token) {
+          try {
+            const claims = await verifiedClaims(tokens.id_token)
+            next.name = claims.name ?? next.name
+            next.staff = claims.staff === true
+            next.patient = claims.patient === true
+          } catch {
+            /* keep prior claims if id_token verify fails on refresh */
+          }
+        }
+
+        persistIdentity(next)
+        return next
+      } catch {
+        clearIdentity()
+        return null
+      } finally {
+        refreshInFlight = null
+      }
+    })()
+  }
+
+  return refreshInFlight
 }
 
 /** Open POCCH authorize in a popup when possible; fall back to full-page redirect. */

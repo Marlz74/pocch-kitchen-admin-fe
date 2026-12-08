@@ -3,13 +3,14 @@ import { Download, LoaderCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { DataTable } from '../components/patterns/DataTable'
 import { PageHeader } from '../components/patterns/PageHeader'
+import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
+import { DashboardPageSkeleton } from '../components/patterns/pageSkeletons'
 import { StatCard } from '../components/patterns/StatCard'
 import {
   Badge,
   Button,
   DateRangeFilter,
-  Skeleton,
   type DateRangeValue,
 } from '../components/ui'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
@@ -141,59 +142,6 @@ function downloadOrdersCsv(orders: SampleOrder[]) {
   URL.revokeObjectURL(url)
 }
 
-function DashboardSkeleton() {
-  return (
-    <div className="space-y-6" aria-hidden>
-      <div className="flex flex-col gap-4 sm:flex-row sm:justify-between">
-        <div className="space-y-2">
-          <Skeleton className="h-9 w-44" rounded="lg" />
-          <Skeleton className="h-4 w-56" />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Skeleton className="h-10 w-32" rounded="full" />
-          <Skeleton className="h-10 w-32" rounded="full" />
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, index) => (
-          <div
-            key={index}
-            className="rounded-xl border border-border bg-surface p-4 shadow-md"
-          >
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="mt-3 h-8 w-20" rounded="lg" />
-          </div>
-        ))}
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-xl border border-border bg-surface p-4 shadow-md lg:col-span-2">
-          <Skeleton className="h-5 w-28" />
-          <Skeleton className="mt-6 h-48 w-full" rounded="xl" />
-        </div>
-        <div className="rounded-xl border border-border bg-surface p-4 shadow-md">
-          <Skeleton className="h-5 w-36" />
-          <div className="mt-4 space-y-3">
-            {Array.from({ length: 3 }).map((_, index) => (
-              <Skeleton key={index} className="h-11 w-full" rounded="lg" />
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-border bg-surface p-4 shadow-md">
-        <Skeleton className="h-5 w-32" />
-        <div className="mt-4 space-y-3">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <Skeleton key={index} className="h-10 w-full" rounded="lg" />
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-}
-
 function rangeDescription(range: DateRangeValue) {
   if (range.preset === 'today') return 'Today'
   if (range.preset === 'week') return 'This week'
@@ -245,24 +193,11 @@ export function DashboardPage() {
   }
 
   return (
-    <div className="relative space-y-6 animate-fade">
+    <div className="space-y-6 animate-fade">
       {loading ? (
-        <>
-          <DashboardSkeleton />
-          <div
-            className="pointer-events-none absolute inset-x-0 bottom-8 flex items-center justify-center"
-            role="status"
-            aria-live="polite"
-          >
-            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/95 px-4 py-2 text-sm text-ink-muted shadow-lg backdrop-blur">
-              <LoaderCircle
-                className="size-4 animate-spin text-brand"
-                aria-hidden
-              />
-              Loading overview…
-            </div>
-          </div>
-        </>
+        <PageLoading label="Loading overview…" chipClassName="bottom-8 top-auto">
+          <DashboardPageSkeleton />
+        </PageLoading>
       ) : (
         <>
           <PageHeader

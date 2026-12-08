@@ -8,6 +8,9 @@
 		},
 		{
 			"path": "../kitchen-pocch-fe"
+		},
+		{
+			"path": "../docs"
 		}
 	],
 	"settings": {}

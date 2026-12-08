@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ensureKitchenSession } from '../api/client'
 import {
   completeSignIn,
   isAuthPopup,
   notifyOpenerAuthError,
   notifyOpenerAuthSuccess,
 } from '../auth/identity'
+import { consumeReturnTo } from '../auth/returnTo'
 import { AuthLayout } from '../components/layout/AuthLayout'
 
 export function AuthCallbackPage() {
@@ -18,13 +20,18 @@ export function AuthCallbackPage() {
     const inPopup = isAuthPopup()
 
     completeSignIn(query)
-      .then((identity) => {
+      .then(async (identity) => {
+        try {
+          await ensureKitchenSession()
+        } catch {
+          /* Token bootstrap retries on Access API calls. */
+        }
         if (inPopup && notifyOpenerAuthSuccess(identity)) {
           setStatus('Signed in. You can close this window.')
           window.setTimeout(() => window.close(), 150)
           return
         }
-        navigate('/dashboard', { replace: true })
+        navigate(consumeReturnTo('/dashboard'), { replace: true })
       })
       .catch((reason: unknown) => {
         const message =
