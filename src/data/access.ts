@@ -212,6 +212,7 @@ export const accessRoles: AccessRole[] = [
       'menu.manage',
       'tickets.manage',
       'payments.verify',
+      'analytics.view',
     ],
   },
   {
