@@ -5,8 +5,8 @@ import { cn } from '../../lib/cn'
 export type PageLoadingProps = {
   /** Spoken / visible status text, e.g. "Loading menu…" */
   label: string
-  /** Page-shaped skeleton content */
-  children: ReactNode
+  /** Page-shaped skeleton content (optional for chip-only loaders) */
+  children?: ReactNode
   className?: string
   /** Position of the floating status chip */
   chipClassName?: string
