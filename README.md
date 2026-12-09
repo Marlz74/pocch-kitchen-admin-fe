@@ -1,29 +1,41 @@
 # POCCH Kitchen Admin
 
-Web admin for kitchen operations: overview, orders queue, menu, pricing, packs, finance, users & roles, organisation, and audit history.
+Operations console for centre kitchens: overview, live order queue, menu board, pricing, packs & grants, finance, tickets, sales export links, users & roles, organisation, and audit history.
 
 Built with **React 19**, **TypeScript**, **Vite**, and **Tailwind CSS**.
 
-## Prerequisites
+## Overview
 
-- Node.js 20+ (LTS recommended)
-- npm 10+
+| Concern | How it works |
+| --- | --- |
+| Sign-in | Identity OIDC (`kitchen-admin`) → Kitchen `POST /auth/login` → Sanctum cookie |
+| Access | Backend `can_access_admin_portal`; staff-only accounts see **No access** |
+| Scope | Kitchen switcher filters queues, finance, and overview |
+| Live queue | Reverb websocket on Orders |
+| Public exports | `/share/sales/:token` (no sign-in) |
 
-Related services (run separately):
+## Related services
 
 | Service | Default URL |
 | --- | --- |
 | Kitchen Admin | `http://localhost:5175` |
 | Kitchen API | `http://localhost:8001` |
+| Staff app | `http://localhost:5176` |
 | Identity (OIDC) | `http://localhost:8000` |
-| Reverb (live updates) | `ws://localhost:8080` |
+| Reverb | `ws://localhost:8080` |
+
+## Prerequisites
+
+- Node.js 20+ (LTS)
+- npm 10+
+- Kitchen API + Identity running
 
 ## Getting started
 
 ```bash
 npm install
 cp .env.example .env
-# Edit .env — see Configuration below
+# Fill VITE_* — see Configuration
 npm run dev
 ```
 
@@ -33,23 +45,18 @@ Open `http://localhost:5175`.
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_OIDC_ISSUER` | Identity issuer URL |
-| `VITE_OIDC_CLIENT_ID` | OIDC client (`kitchen-admin`) |
-| `VITE_OIDC_REDIRECT_URI` | Callback URL (`…/auth/callback`) |
-| `VITE_KITCHEN_API_URL` | Kitchen API base (`…/api/v1`) |
-| `VITE_REVERB_APP_KEY` | Same as API `REVERB_APP_KEY` |
-| `VITE_REVERB_HOST` / `PORT` / `SCHEME` | Websocket endpoint |
-
-Sign-in uses Identity (OIDC), then a Kitchen cookie session (Sanctum) with CSRF.
+| `VITE_OIDC_ISSUER` | Identity issuer |
+| `VITE_OIDC_CLIENT_ID` | `kitchen-admin` |
+| `VITE_OIDC_REDIRECT_URI` | `http://localhost:5175/auth/callback` |
+| `VITE_KITCHEN_API_URL` | `http://localhost:8001/api/v1` |
+| `VITE_REVERB_APP_KEY` / `HOST` / `PORT` / `SCHEME` | Must match API `REVERB_*` |
 
 Restart `npm run dev` after changing env vars.
 
 ## Local stack
 
-Typical three-terminal setup:
-
 ```bash
-# Identity (separate repo) — port 8000
+# Identity — port 8000 (separate repo)
 
 # Kitchen API
 cd ../kitchen-pocch-be
@@ -62,36 +69,46 @@ npm run dev
 
 ## What you can manage
 
-- **Overview** — sales, attention items, recent orders
-- **Orders** — live queue, history, counter checkout
-- **Menu** — catalogue and today’s board
-- **Pricing** — staff discounts and daily limits
-- **Packs** — staff wallet packs and grants
-- **Finance** — sales, balances, transaction history
-- **Users** — staff directory, visitors, roles
-- **Roles** — permissions for Kitchen Admin
-- **Organisation** — kitchens
-- **Audit logs** — sensitive actions
+- **Overview** — period sales, attention, recent orders
+- **Orders** — live queue, history, counter checkout, payment issues deep-link
+- **Menu** — catalogue and daily availability
+- **Pricing** — staff discounts and entitlements
+- **Packs** — wallet packs
+- **Finance** — sales vs books, tills, gateway clearing, wallet liability, ledger
+- **Tickets** — staff support threads
+- **Sales exports** — date-range share links (public summary page)
+- **Users / Roles** — directory, role assignment, **Sync staff**
+- **Organisation** — kitchens, delivery locations
+- **Audit** — sensitive actions
 
-## Live order queue
+## Important notes
 
-On the Orders page, a **Live** / **Offline** badge shows websocket status. The queue updates when:
+### Access
 
-- a counter order is created
-- an order status changes (preparing, ready, completed, cancelled)
+Kitchen Admin is for **operations / admin / kitchen** roles only. Synced staff with the default `staff` role belong in the staff app.
 
-If Reverb is not running, the badge stays **Offline**; the page still loads over HTTP.
+### Staff sync — switch to HRIS when ready
+
+> **Reminder:** **Sync staff** currently pulls from **Group Identity** on the API (`HRIS_DRIVER=identity`). That is interim. When centre HRIS is available, the backend should use `HRIS_DRIVER=http` so only this centre’s employees are imported. See [`kitchen-pocch-be/docs/staff-sync.md`](../kitchen-pocch-be/docs/staff-sync.md).
+
+### Sales export URLs
+
+Copied share links use the API’s `FRONTEND_URL`. Ensure the API `.env` has `FRONTEND_URL=http://localhost:5175` (not `APP_URL`).
+
+### Live orders
+
+Orders page shows **Live** / **Offline**. If Reverb is down, HTTP still works; the queue will not auto-refresh.
 
 ## Scripts
 
 ```bash
-npm run dev       # local development
-npm run build     # typecheck + production bundle
-npm run preview   # serve the production build
-npm run lint      # ESLint
+npm run dev
+npm run build
+npm run preview
+npm run lint
 ```
 
 ## Related repositories
 
-- [`kitchen-pocch-be`](../kitchen-pocch-be) — Kitchen API
+- [`kitchen-pocch-be`](../kitchen-pocch-be) — Kitchen API (+ Postman collection)
 - [`kitchen-pocch-fe`](../kitchen-pocch-fe) — staff-facing app
