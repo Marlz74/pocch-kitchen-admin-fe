@@ -10,6 +10,8 @@ import {
   Shield,
   Building2,
   ScrollText,
+  LifeBuoy,
+  Link2,
 } from 'lucide-react'
 
 export type NavIcon = ComponentType<{
@@ -60,10 +62,16 @@ export const navSections: NavSection[] = [
         permission: 'orders.view',
       },
       {
+        to: '/tickets',
+        label: 'Tickets',
+        icon: LifeBuoy,
+        permission: 'tickets.manage',
+      },
+      {
         to: '/menu',
         label: 'Menu',
         icon: UtensilsCrossed,
-        permission: 'menu.view',
+        permission: 'menu.manage',
       },
       {
         to: '/pricing',
@@ -94,6 +102,12 @@ export const navSections: NavSection[] = [
         label: 'Finance',
         icon: Wallet,
         permission: 'finance.view',
+      },
+      {
+        to: '/export-links',
+        label: 'Sales exports',
+        icon: Link2,
+        permission: 'exports.manage',
       },
     ],
   },

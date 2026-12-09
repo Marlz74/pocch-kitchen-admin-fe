@@ -15,6 +15,7 @@ export type MeUser = {
   last_name: string
   email: string
   permission_keys: string[]
+  can_access_admin_portal?: boolean
   roles?: MeRole[]
 }
 

@@ -245,6 +245,30 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
   )
 }
 
+function AdminPortalGate({ children }: { children?: ReactNode }) {
+  const { loading, canAccessAdminPortal } = useMe()
+
+  if (loading) {
+    return (
+      <div className="flex min-h-svh items-center justify-center bg-canvas text-sm text-ink-muted">
+        Checking access…
+      </div>
+    )
+  }
+
+  if (!canAccessAdminPortal) {
+    return <Navigate to="/no-access" replace />
+  }
+
+  return (
+    <WorkspaceScopeProvider>
+      <NotificationsProvider>
+        <AppShellFrame>{children}</AppShellFrame>
+      </NotificationsProvider>
+    </WorkspaceScopeProvider>
+  )
+}
+
 export function AppShell({ children }: { children?: ReactNode }) {
   const location = useLocation()
 
@@ -255,11 +279,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
 
   return (
     <MeProvider>
-      <WorkspaceScopeProvider>
-        <NotificationsProvider>
-          <AppShellFrame>{children}</AppShellFrame>
-        </NotificationsProvider>
-      </WorkspaceScopeProvider>
+      <AdminPortalGate>{children}</AdminPortalGate>
     </MeProvider>
   )
 }

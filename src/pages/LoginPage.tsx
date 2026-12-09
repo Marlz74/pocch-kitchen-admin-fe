@@ -26,7 +26,7 @@ export function LoginPage() {
       try {
         await ensureKitchenSession()
       } catch {
-        /* Access APIs bootstrap on first call if needed; Identity session is enough to enter. */
+        /* Kitchen /auth/login retries on first Access API call if needed. */
       }
       navigate(consumeReturnTo('/dashboard'), { replace: true })
     } catch (reason) {

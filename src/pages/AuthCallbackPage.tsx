@@ -24,7 +24,7 @@ export function AuthCallbackPage() {
         try {
           await ensureKitchenSession()
         } catch {
-          /* Token bootstrap retries on Access API calls. */
+          /* Kitchen /auth/login retries on Access API calls. */
         }
         if (inPopup && notifyOpenerAuthSuccess(identity)) {
           setStatus('Signed in. You can close this window.')

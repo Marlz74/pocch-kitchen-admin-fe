@@ -3,7 +3,7 @@ import type { Order } from '../../api/orders'
 import { Badge, Button, Select } from '../ui'
 import { cn } from '../../lib/cn'
 import { formatNaira } from '../../lib/money'
-import { tillChannelLabel, tillChannelTone } from '../../lib/orderChannels'
+import { orderPaymentLabel, tillChannelTone } from '../../lib/orderChannels'
 import {
   boardStatusOptions,
   canCancelOrder,
@@ -101,7 +101,7 @@ export function OrderQueueCard({
 
       <div className="mt-2 flex flex-wrap gap-1.5">
         <Badge tone={tillChannelTone(order.channel)}>
-          {tillChannelLabel(order.channel)}
+          {orderPaymentLabel(order)}
         </Badge>
         {order.buyer_type === 'staff' ? (
           <Badge tone="brand">Staff</Badge>

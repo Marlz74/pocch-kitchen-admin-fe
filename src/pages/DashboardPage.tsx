@@ -66,7 +66,9 @@ function statusTone(
 
 function channelLabel(channel: string) {
   if (channel === 'cash') return 'Cash'
-  if (channel === 'pos') return 'POS'
+  if (channel === 'pos') return 'Card / POS'
+  if (channel === 'wallet') return 'Wallet'
+  if (channel === 'gateway') return 'Card / transfer'
   return channel
 }
 

@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ApiError } from '../api/client'
 import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
-import { fetchOrders, updateOrderStatus, type Order } from '../api/orders'
+import {
+  fetchOrder,
+  fetchOrders,
+  updateOrderStatus,
+  verifyOrderPayment,
+  type Order,
+  type OrderPayment,
+} from '../api/orders'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { CounterCheckout } from '../components/orders/CounterCheckout'
 import { OrdersQueueBoard } from '../components/orders/OrdersQueueBoard'
@@ -15,12 +23,13 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input, Select } from '../components/ui'
+import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
 import { cn } from '../lib/cn'
 import { formatNaira } from '../lib/money'
 import {
   ORDER_CHANNEL_FILTER_OPTIONS,
-  tillChannelLabel,
+  orderPaymentLabel,
   tillChannelTone,
   type OrderChannelFilter,
 } from '../lib/orderChannels'
@@ -68,6 +77,7 @@ const statusTone: Record<
   string,
   'brand' | 'info' | 'success' | 'warn' | 'neutral' | 'danger'
 > = {
+  awaiting_payment: 'neutral',
   pending: 'warn',
   preparing: 'info',
   ready: 'brand',
@@ -85,6 +95,10 @@ type Tab = 'queue' | 'history' | 'counter'
 
 export function OrdersPage() {
   const { kitchen: workspaceKitchen, kitchenLabel } = useWorkspaceScope()
+  const { hasPermission } = useMe()
+  const canVerifyPayment = hasPermission('payments.verify')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const focusOrderId = searchParams.get('focus')
   const [tab, setTab] = useState<Tab>('queue')
   const [kitchens, setKitchens] = useState<Kitchen[]>([])
   const [orders, setOrders] = useState<Order[]>([])
@@ -99,6 +113,7 @@ export function OrdersPage() {
   const [live, setLive] = useState(false)
   const [boardReloadToken, setBoardReloadToken] = useState(0)
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null)
+  const [verifyBusy, setVerifyBusy] = useState(false)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [confirmCancel, setConfirmCancel] = useState<Order | null>(null)
 
@@ -160,6 +175,34 @@ export function OrdersPage() {
     const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
     return () => window.clearTimeout(id)
   }, [query])
+
+  useEffect(() => {
+    if (!focusOrderId) return
+    let cancelled = false
+    void fetchOrder(focusOrderId)
+      .then((order) => {
+        if (cancelled) return
+        setSelectedOrder(order)
+        setTab(order.status === 'completed' || order.status === 'cancelled' ? 'history' : 'queue')
+        setSearchParams(
+          (current) => {
+            const next = new URLSearchParams(current)
+            next.delete('focus')
+            return next
+          },
+          { replace: true },
+        )
+      })
+      .catch((error) => {
+        if (cancelled) return
+        toast.error('Could not open order', {
+          description: errorMessage(error, 'Try again.'),
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [focusOrderId, setSearchParams])
 
   useEffect(() => {
     setPage(1)
@@ -231,6 +274,37 @@ export function OrdersPage() {
       })
     } finally {
       setStatusBusyId(null)
+    }
+  }
+
+  async function onVerifyPayment(order: Order) {
+    const reference = order.payment?.reference ?? order.payment_reference
+    if (!reference) return
+    setVerifyBusy(true)
+    try {
+      const result = await verifyOrderPayment(reference)
+      if (result.order) {
+        setSelectedOrder(result.order)
+        setOrders((current) =>
+          current.map((row) => (row.id === result.order?.id ? result.order : row)),
+        )
+      }
+      toast.success(
+        result.payment.status === 'success'
+          ? 'Payment confirmed with provider'
+          : `Payment status: ${result.payment.status ?? 'unknown'}`,
+      )
+      if (tab === 'queue') {
+        setBoardReloadToken((token) => token + 1)
+      } else if (tab === 'history' && kitchenUuid) {
+        await loadHistory(kitchenUuid)
+      }
+    } catch (error) {
+      toast.error('Could not verify payment', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setVerifyBusy(false)
     }
   }
 
@@ -381,8 +455,13 @@ export function OrdersPage() {
                   ) : (
                     <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-md">
                       <ul className="divide-y divide-border">
-                        {orders.map((order) => (
-                          <li key={order.id}>
+                        {orders.map((order, index) => (
+                          <li
+                            key={order.id}
+                            className={
+                              index % 2 === 1 ? 'bg-table-stripe' : 'bg-surface'
+                            }
+                          >
                             <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                               <button
                                 type="button"
@@ -400,7 +479,7 @@ export function OrdersPage() {
                                     {order.status}
                                   </Badge>
                                   <Badge tone={tillChannelTone(order.channel)}>
-                                    {tillChannelLabel(order.channel)}
+                                    {orderPaymentLabel(order)}
                                   </Badge>
                                   {order.buyer_type === 'staff' ? (
                                     <Badge tone="brand">Staff</Badge>
@@ -472,10 +551,13 @@ export function OrdersPage() {
       <OrderDetailDrawer
         order={selectedOrder}
         busy={statusBusyId === selectedOrder?.id}
+        verifyBusy={verifyBusy}
+        canVerifyPayment={canVerifyPayment}
         showActions={tab === 'queue'}
         onClose={() => setSelectedOrder(null)}
         onAdvance={(order, status) => void onStatus(order, status)}
         onCancelRequest={(order) => setConfirmCancel(order)}
+        onVerifyPayment={(order) => void onVerifyPayment(order)}
       />
 
       <ConfirmDialog
@@ -501,20 +583,130 @@ export function OrdersPage() {
   )
 }
 
+function paymentStatusTone(
+  status: string | null | undefined,
+): 'success' | 'warn' | 'danger' | 'neutral' | 'info' {
+  if (status === 'success') return 'success'
+  if (status === 'pending') return 'warn'
+  if (status === 'failed') return 'danger'
+  if (status === 'cancelled') return 'neutral'
+  return 'info'
+}
+
+function OrderPaymentPanel({
+  order,
+  canVerify,
+  verifyBusy,
+  onVerify,
+}: {
+  order: Order
+  canVerify: boolean
+  verifyBusy?: boolean
+  onVerify: (order: Order) => void
+}) {
+  const payment = order.payment
+  const attempts = order.payments?.length ? order.payments : payment ? [payment] : []
+  if (attempts.length === 0 && order.channel !== 'gateway') return null
+
+  return (
+    <div className="rounded-xl border border-border bg-canvas/60 px-3 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-ink">Payment</h3>
+          <p className="mt-0.5 text-xs text-ink-muted">
+            Provider status for this order
+          </p>
+        </div>
+        {canVerify && (payment?.reference || order.payment_reference) ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-9 rounded-xl px-3 text-xs"
+            disabled={verifyBusy}
+            onClick={() => onVerify(order)}
+          >
+            {verifyBusy ? 'Verifying…' : 'Verify with provider'}
+          </Button>
+        ) : null}
+      </div>
+
+      {attempts.length === 0 ? (
+        <p className="mt-3 text-sm text-ink-muted">No payment attempt recorded yet.</p>
+      ) : (
+        <ul className="mt-3 space-y-3">
+          {attempts.map((row: OrderPayment, index) => (
+            <li
+              key={row.id}
+              className={cn(
+                'rounded-lg border border-border bg-surface px-3 py-2.5 text-sm',
+                index > 0 && 'opacity-90',
+              )}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={paymentStatusTone(row.status)} className="capitalize">
+                  {row.status ?? 'unknown'}
+                </Badge>
+                <span className="font-medium tabular-nums text-ink">
+                  {formatNaira(row.amount_kobo)}
+                </span>
+                {row.gateway ? (
+                  <span className="text-xs text-ink-muted">{row.gateway}</span>
+                ) : null}
+              </div>
+              <dl className="mt-2 grid gap-1.5 text-xs text-ink-muted sm:grid-cols-2">
+                <div>
+                  <dt className="inline">Reference · </dt>
+                  <dd className="inline font-mono text-ink">{row.reference}</dd>
+                </div>
+                {row.provider_reference ? (
+                  <div>
+                    <dt className="inline">Provider · </dt>
+                    <dd className="inline font-mono text-ink">
+                      {row.provider_reference}
+                    </dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt className="inline">Created · </dt>
+                  <dd className="inline text-ink">
+                    {row.created_at ? formatOrderTime(row.created_at) : '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="inline">Paid · </dt>
+                  <dd className="inline text-ink">
+                    {row.paid_at ? formatOrderTime(row.paid_at) : '—'}
+                  </dd>
+                </div>
+              </dl>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function OrderDetailDrawer({
   order,
   busy,
+  verifyBusy,
+  canVerifyPayment,
   showActions,
   onClose,
   onAdvance,
   onCancelRequest,
+  onVerifyPayment,
 }: {
   order: Order | null
   busy?: boolean
+  verifyBusy?: boolean
+  canVerifyPayment: boolean
   showActions: boolean
   onClose: () => void
   onAdvance: (order: Order, status: string) => void
   onCancelRequest: (order: Order) => void
+  onVerifyPayment: (order: Order) => void
 }) {
   if (!order) return null
 
@@ -529,9 +721,9 @@ function OrderDetailDrawer({
     <Drawer
       open
       title={order.order_number}
-      description={`${order.customer_name || 'Walk-in'}${order.customer_phone ? ` · ${order.customer_phone}` : ''} · ${tillChannelLabel(order.channel)}${order.buyer_type === 'staff' ? ' · Staff' : ''} · ${order.kitchen_name}`}
+      description={`${order.customer_name || 'Walk-in'}${order.customer_phone ? ` · ${order.customer_phone}` : ''} · ${orderPaymentLabel(order)}${order.buyer_type === 'staff' ? ' · Staff' : ''} · ${order.kitchen_name}`}
       onClose={() => {
-        if (!busy) onClose()
+        if (!busy && !verifyBusy) onClose()
       }}
     >
       <div className="flex min-h-full flex-col">
@@ -544,7 +736,7 @@ function OrderDetailDrawer({
               {order.status}
             </Badge>
             <Badge tone={tillChannelTone(order.channel)}>
-              {tillChannelLabel(order.channel)}
+              {orderPaymentLabel(order)}
             </Badge>
             {order.buyer_type === 'staff' ? (
               <Badge tone="brand">Staff</Badge>
@@ -567,6 +759,13 @@ function OrderDetailDrawer({
               </dd>
             </div>
           </dl>
+
+          <OrderPaymentPanel
+            order={order}
+            canVerify={canVerifyPayment}
+            verifyBusy={verifyBusy}
+            onVerify={onVerifyPayment}
+          />
 
           <div>
             <h3 className="text-sm font-semibold text-ink">Items</h3>
@@ -597,6 +796,18 @@ function OrderDetailDrawer({
               </span>
             </div>
           </div>
+
+          {order.refund ? (
+            <div className="rounded-xl border border-border bg-canvas/60 px-3 py-3">
+              <h3 className="text-sm font-semibold text-ink">Refund</h3>
+              <p className="mt-1 text-sm text-ink-muted">
+                {order.refund.status_label ?? order.refund.status}
+                {order.refund.method_label
+                  ? ` · ${order.refund.method_label}`
+                  : ''}
+              </p>
+            </div>
+          ) : null}
 
           {order.notes ? (
             <div>

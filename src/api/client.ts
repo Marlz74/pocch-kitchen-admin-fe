@@ -28,9 +28,9 @@ export class ApiError extends Error {
   }
 }
 
-/** In-memory flag: Kitchen SPA cookie session has been bootstrapped this page life. */
+/** In-memory flag: Kitchen SPA cookie session exists for this page life. */
 let kitchenSessionReady = false
-let bootstrapInFlight: Promise<void> | null = null
+let loginInFlight: Promise<void> | null = null
 let csrfReady = false
 
 function readXsrfToken(): string | null {
@@ -61,13 +61,14 @@ export function resetKitchenSessionFlag(): void {
   csrfReady = false
 }
 
-export async function bootstrapKitchenSession(sub: string): Promise<void> {
+/** Exchange a verified Identity access token for a Kitchen Sanctum cookie. */
+export async function loginKitchenSession(accessToken: string): Promise<void> {
   await ensureCsrfCookie()
   await requestRaw<{ authenticated: boolean; user_id: string }>(
-    '/auth/bootstrap',
+    '/auth/login',
     {
       method: 'POST',
-      json: { sub },
+      json: { access_token: accessToken },
       auth: false,
     },
   )
@@ -83,12 +84,12 @@ export async function ensureKitchenSession(): Promise<void> {
 
   if (kitchenSessionReady) return
 
-  if (!bootstrapInFlight) {
-    bootstrapInFlight = bootstrapKitchenSession(identity.sub).finally(() => {
-      bootstrapInFlight = null
+  if (!loginInFlight) {
+    loginInFlight = loginKitchenSession(identity.accessToken).finally(() => {
+      loginInFlight = null
     })
   }
-  await bootstrapInFlight
+  await loginInFlight
 }
 
 export async function logoutKitchenSession(): Promise<void> {
@@ -119,6 +120,13 @@ export async function apiGet<T>(
   }
   const suffix = qs.size > 0 ? `?${qs}` : ''
   return request<T>(`${path}${suffix}`, { method: 'GET' })
+}
+
+/** Unauthenticated GET (public share pages). */
+export async function apiGetPublic<T>(
+  path: string,
+): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
+  return request<T>(path, { method: 'GET', auth: false })
 }
 
 export async function apiPost<T>(
@@ -159,14 +167,14 @@ async function request<T>(
       throw error
     }
 
-    // Session cookie may have expired — refresh Identity and re-bootstrap once.
+    // Session cookie may have expired — refresh Identity and re-login once.
     resetKitchenSessionFlag()
     const identity = await ensureIdentity()
     if (!identity) {
       clearIdentity()
       throw error
     }
-    await bootstrapKitchenSession(identity.sub)
+    await loginKitchenSession(identity.accessToken)
     return requestRaw<T>(path, init)
   }
 }

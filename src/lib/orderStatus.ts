@@ -13,6 +13,7 @@ export const BOARD_COLUMNS: Array<{
 ]
 
 const TRANSITIONS: Record<string, string[]> = {
+  awaiting_payment: ['cancelled'],
   pending: ['preparing', 'ready', 'completed', 'cancelled'],
   preparing: ['ready', 'completed', 'cancelled'],
   ready: ['completed', 'cancelled'],

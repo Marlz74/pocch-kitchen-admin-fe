@@ -12,14 +12,44 @@ export type OrderItem = {
   line_total_kobo: number
 }
 
+export type OrderPayment = {
+  id: string
+  reference: string
+  provider_reference?: string | null
+  status: string | null
+  purpose?: string | null
+  amount_kobo: number
+  currency_code?: string | null
+  gateway?: string | null
+  gateway_driver?: string | null
+  paid_at?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+  order_id?: string | null
+}
+
 export type Order = {
   id: string
   order_number: string
   kitchen_id: string
   kitchen_name: string
-  /** Till payment: cash | pos (legacy: staff) */
+  /** Till payment: cash | pos; staff app: wallet | gateway (legacy: staff) */
   channel: string
   channel_label?: string
+  /** Concrete provider when channel is gateway (e.g. Paystack). */
+  payment_gateway?: string | null
+  payment_reference?: string | null
+  payment?: OrderPayment | null
+  payments?: OrderPayment[]
+  refund?: {
+    id: string
+    amount_kobo: number
+    method: string | null
+    method_label?: string | null
+    status: string | null
+    status_label?: string | null
+    approved_at?: string | null
+  } | null
   buyer_type: 'guest' | 'staff'
   staff_id: string | null
   staff_name: string | null
@@ -156,5 +186,21 @@ export async function updateOrderStatus(
   status: string,
 ): Promise<Order> {
   const { data } = await apiPost<Order>(`/orders/${id}/status`, { status })
+  return data
+}
+
+export async function fetchOrder(id: string): Promise<Order> {
+  const { data } = await apiGet<Order>(`/orders/${id}`)
+  return data
+}
+
+export async function verifyOrderPayment(reference: string): Promise<{
+  payment: OrderPayment
+  order: Order | null
+}> {
+  const { data } = await apiPost<{
+    payment: OrderPayment
+    order: Order | null
+  }>(`/payments/${encodeURIComponent(reference)}/verify`)
   return data
 }

@@ -13,6 +13,7 @@ type MeContextValue = {
   me: MeUser | null
   loading: boolean
   hasPermission: (key: string) => boolean
+  canAccessAdminPortal: boolean
   refresh: () => Promise<void>
 }
 
@@ -43,6 +44,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
       me,
       loading,
       hasPermission: (key: string) => keys.has(key),
+      canAccessAdminPortal: Boolean(me?.can_access_admin_portal),
       refresh,
     }
   }, [me, loading, refresh])

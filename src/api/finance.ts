@@ -1,4 +1,5 @@
 import { apiGet } from './client'
+import type { Order, OrderPayment } from './orders'
 import { mapPageMeta, type Paginated } from './pagination'
 
 export type FinanceSummary = {
@@ -13,6 +14,7 @@ export type FinanceSummary = {
     grant_expense_kobo: number
     cash_till_kobo: number
     pos_clearing_kobo: number
+    gateway_clearing_kobo?: number
   }
   sales_by_channel: Array<{
     channel: string
@@ -140,4 +142,31 @@ export async function fetchLedgerTransactions(params: {
 export async function fetchLedgerTypes(): Promise<LedgerTypeOption[]> {
   const { data } = await apiGet<LedgerTypeOption[]>('/finance/ledger/types')
   return data ?? []
+}
+
+export type PaymentIssue = {
+  issue: string
+  issue_label: string
+  payment: OrderPayment
+  order: Order | null
+}
+
+export async function fetchPaymentIssues(params?: {
+  kitchen_uuid?: string
+  search?: string
+  page?: number
+  perPage?: number
+}): Promise<Paginated<PaymentIssue>> {
+  const perPage = params?.perPage ?? 20
+  const { data, meta } = await apiGet<PaymentIssue[]>('/finance/payment-issues', {
+    kitchen_uuid: params?.kitchen_uuid,
+    search: params?.search,
+    page: params?.page,
+    per_page: perPage,
+  })
+
+  return {
+    items: data ?? [],
+    meta: mapPageMeta(meta, data?.length ?? 0, perPage),
+  }
 }

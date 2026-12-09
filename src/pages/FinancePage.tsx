@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ApiError } from '../api/client'
 import {
   fetchFinanceDashboard,
   fetchLedgerTypes,
+  fetchPaymentIssues,
   type FinanceSummary,
   type LedgerTransaction,
   type LedgerTypeOption,
+  type PaymentIssue,
   type WalletLiability,
 } from '../api/finance'
+import { verifyOrderPayment } from '../api/orders'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
 import { EmptyState } from '../components/patterns/EmptyState'
@@ -17,7 +21,8 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { StatCard } from '../components/patterns/StatCard'
-import { DateRangeFilter, Input, Select, type DateRangeValue } from '../components/ui'
+import { Badge, Button, DateRangeFilter, Input, Select, type DateRangeValue } from '../components/ui'
+import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
 import { formatNaira } from '../lib/money'
 
@@ -82,6 +87,8 @@ function friendlyDescription(description: string | null) {
 
 export function FinancePage() {
   const { kitchen, kitchenLabel, kitchenUuid } = useWorkspaceScope()
+  const { hasPermission } = useMe()
+  const canVerifyPayment = hasPermission('payments.verify')
   const [loading, setLoading] = useState(true)
   const [summary, setSummary] = useState<FinanceSummary | null>(null)
   const [liability, setLiability] = useState<WalletLiability | null>(null)
@@ -93,11 +100,27 @@ export function FinancePage() {
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [dateRange, setDateRange] = useState<DateRangeValue>({ preset: 'month' })
+  const [paymentIssues, setPaymentIssues] = useState<PaymentIssue[]>([])
+  const [issuesMeta, setIssuesMeta] = useState<PageMeta>(emptyPageMeta(10))
+  const [issuesPage, setIssuesPage] = useState(1)
+  const [issuesQuery, setIssuesQuery] = useState('')
+  const [debouncedIssuesQuery, setDebouncedIssuesQuery] = useState('')
+  const [issuesLoading, setIssuesLoading] = useState(true)
+  const [verifyBusyRef, setVerifyBusyRef] = useState<string | null>(null)
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
     return () => window.clearTimeout(id)
   }, [query])
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedIssuesQuery(issuesQuery.trim()), 300)
+    return () => window.clearTimeout(id)
+  }, [issuesQuery])
+
+  useEffect(() => {
+    setIssuesPage(1)
+  }, [debouncedIssuesQuery, kitchenUuid])
 
   useEffect(() => {
     setPage(1)
@@ -139,6 +162,52 @@ export function FinancePage() {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kitchen, kitchenUuid, dateRange, page, type, debouncedQuery])
+
+  async function loadPaymentIssues() {
+    setIssuesLoading(true)
+    try {
+      const result = await fetchPaymentIssues({
+        kitchen_uuid: kitchenUuid ?? undefined,
+        search: debouncedIssuesQuery || undefined,
+        page: issuesPage,
+        perPage: 10,
+      })
+      setPaymentIssues(result.items)
+      setIssuesMeta(result.meta)
+    } catch (error) {
+      toast.error('Could not load payment issues', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setIssuesLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadPaymentIssues()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kitchenUuid, issuesPage, debouncedIssuesQuery])
+
+  async function onVerifyIssue(issue: PaymentIssue) {
+    const reference = issue.payment.reference
+    if (!reference) return
+    setVerifyBusyRef(reference)
+    try {
+      const result = await verifyOrderPayment(reference)
+      toast.success(
+        result.payment.status === 'success'
+          ? 'Payment confirmed with provider'
+          : `Payment status: ${result.payment.status ?? 'unknown'}`,
+      )
+      await loadPaymentIssues()
+    } catch (error) {
+      toast.error('Could not verify payment', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setVerifyBusyRef(null)
+    }
+  }
 
   const columns = useMemo<DataTableColumn<LedgerTransaction>[]>(
     () => [
@@ -206,28 +275,129 @@ export function FinancePage() {
             }
           />
 
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             <StatCard
               label="Total sales"
               value={formatNaira(stats?.sales_kobo ?? 0)}
-              hint={`${stats?.order_count ?? 0} paid orders in this period`}
+              hint={`${stats?.order_count ?? 0} confirmed orders in this period`}
             />
             <StatCard
               label="Recorded in books"
               value={formatNaira(stats?.ledger_sales_posted_kobo ?? 0)}
-              hint="Sales already written into the company books"
+              hint="Sales posted to the ledger in this period"
             />
             <StatCard
               label="Cash balance"
               value={formatNaira(stats?.cash_till_kobo ?? 0)}
-              hint="Cash collected at the counter"
+              hint="Lifetime cash till balance (all time)"
             />
             <StatCard
               label="POS balance"
               value={formatNaira(stats?.pos_clearing_kobo ?? 0)}
-              hint="Card and transfer payments still waiting to hit the bank"
+              hint="Lifetime POS clearing balance (all time)"
+            />
+            <StatCard
+              label="Gateway clearing"
+              value={formatNaira(stats?.gateway_clearing_kobo ?? 0)}
+              hint="Paystack clearing balance (all time)"
             />
           </div>
+
+          <section className="rounded-xl border border-border bg-surface p-5 shadow-md">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">Payment issues</h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Gateway payments that need a verify or follow-up
+                </p>
+              </div>
+              <Input
+                value={issuesQuery}
+                onChange={(event) => setIssuesQuery(event.target.value)}
+                placeholder="Search order or reference…"
+                className="w-56"
+                aria-label="Search payment issues"
+              />
+            </div>
+
+            {issuesLoading && paymentIssues.length === 0 ? (
+              <p className="mt-4 text-sm text-ink-muted">Loading payment issues…</p>
+            ) : paymentIssues.length === 0 ? (
+              <EmptyState
+                title="No payment issues"
+                description="Stuck or overdue gateway payments will show here."
+                className="mt-4 border-0 shadow-none"
+              />
+            ) : (
+              <ul className="mt-4 divide-y divide-border overflow-hidden rounded-xl border border-border">
+                {paymentIssues.map((issue) => (
+                  <li
+                    key={issue.payment.id}
+                    className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-semibold text-ink">
+                          {issue.order?.order_number ?? 'Order'}
+                        </p>
+                        <Badge tone="warn">{issue.issue_label}</Badge>
+                        <Badge
+                          tone={
+                            issue.payment.status === 'success'
+                              ? 'success'
+                              : issue.payment.status === 'failed'
+                                ? 'danger'
+                                : 'neutral'
+                          }
+                          className="capitalize"
+                        >
+                          {issue.payment.status ?? 'unknown'}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-sm text-ink-muted">
+                        {formatNaira(issue.payment.amount_kobo)}
+                        {issue.payment.gateway ? ` · ${issue.payment.gateway}` : ''}
+                        {` · ${issue.payment.reference}`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      {issue.order?.id ? (
+                        <Link
+                          to={`/orders?focus=${issue.order.id}`}
+                          className="inline-flex h-9 items-center rounded-xl border border-border bg-canvas px-3 text-sm font-semibold text-ink hover:bg-surface"
+                        >
+                          Open order
+                        </Link>
+                      ) : null}
+                      {canVerifyPayment ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-9 rounded-xl px-3 text-xs"
+                          disabled={verifyBusyRef === issue.payment.reference}
+                          onClick={() => void onVerifyIssue(issue)}
+                        >
+                          {verifyBusyRef === issue.payment.reference
+                            ? 'Verifying…'
+                            : 'Verify'}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {issuesMeta.total > issuesMeta.perPage ? (
+              <Pagination
+                page={issuesMeta.currentPage}
+                pageSize={issuesMeta.perPage}
+                total={issuesMeta.total}
+                onPageChange={setIssuesPage}
+                className="mt-4"
+              />
+            ) : null}
+          </section>
 
           <div className="grid gap-4 lg:grid-cols-3">
             <section className="rounded-xl border border-border bg-surface p-5 shadow-md lg:col-span-2">
@@ -239,12 +409,12 @@ export function FinancePage() {
                 <StatCard
                   label="In the books"
                   value={formatNaira(liability?.ledger_liability_kobo ?? 0)}
-                  hint="What finance records as owed"
+                  hint="Wallet liability in the ledger (all centres)"
                 />
                 <StatCard
                   label="On staff wallets"
                   value={formatNaira(liability?.wallets_sum_kobo ?? 0)}
-                  hint="What staff currently see as balance"
+                  hint="Sum of current staff wallet balances"
                 />
                 <StatCard
                   label="Difference"

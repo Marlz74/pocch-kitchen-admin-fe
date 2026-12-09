@@ -4,15 +4,19 @@ import { Toaster } from './components/ui'
 import { DashboardPage } from './pages/DashboardPage'
 import { AuthCallbackPage } from './pages/AuthCallbackPage'
 import { LoginPage } from './pages/LoginPage'
+import { NoAccessPage } from './pages/NoAccessPage'
 import { MenuPage } from './pages/MenuPage'
 import { OrdersPage } from './pages/OrdersPage'
 import { OrganisationPage } from './pages/OrganisationPage'
 import { AuditLogsPage } from './pages/AuditLogsPage'
+import { ExportLinksPage } from './pages/ExportLinksPage'
 import { FinancePage } from './pages/FinancePage'
 import { NotificationsPage } from './pages/NotificationsPage'
 import { PacksPage } from './pages/PacksPage'
 import { PricingPage } from './pages/PricingPage'
+import { PublicSalesSharePage } from './pages/PublicSalesSharePage'
 import { RolesPage } from './pages/RolesPage'
+import { TicketsPage } from './pages/TicketsPage'
 import { UsersPage } from './pages/UsersPage'
 
 export default function App() {
@@ -22,6 +26,8 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
+        <Route path="/no-access" element={<NoAccessPage />} />
+        <Route path="/share/sales/:token" element={<PublicSalesSharePage />} />
 
         <Route element={<AppShell />}>
           <Route path="/dashboard" element={<DashboardPage />} />
@@ -30,6 +36,8 @@ export default function App() {
           <Route path="/pricing" element={<PricingPage />} />
           <Route path="/packs" element={<PacksPage />} />
           <Route path="/finance" element={<FinancePage />} />
+          <Route path="/tickets" element={<TicketsPage />} />
+          <Route path="/export-links" element={<ExportLinksPage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/users/import" element={<Navigate to="/users" replace />} />
           <Route path="/roles" element={<RolesPage />} />
