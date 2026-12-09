@@ -701,7 +701,7 @@ export function CounterCheckout({
                     </>
                   )}
                   <p className="text-xs text-ink-muted">
-                    Staff can pay by Card / POS or Cash — same till options as guests.
+                    Staff pay by Card / POS at the till — same as guests.
                   </p>
                 </>
               )}

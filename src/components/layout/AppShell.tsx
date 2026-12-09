@@ -125,14 +125,15 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
   async function confirmLogout() {
     setLoggingOut(true)
     try {
-      await logoutKitchenSession()
       toast.success('Signed out', {
         description: 'You have left Kitchen Admin.',
       })
       setLogoutOpen(false)
-      navigate('/login', { replace: true })
-    } finally {
+      // Ends Kitchen + Identity sessions; browser leaves this page.
+      await logoutKitchenSession()
+    } catch {
       setLoggingOut(false)
+      navigate('/login', { replace: true })
     }
   }
 

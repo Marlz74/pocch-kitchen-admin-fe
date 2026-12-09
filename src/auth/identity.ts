@@ -6,9 +6,14 @@ const redirectUri =
 const storageKey = 'kitchen.identity'
 const verifierKey = 'kitchen.pkce'
 const stateKey = 'kitchen.oidc.state'
+const forceLoginKey = 'kitchen.force_login'
 const authMessageSource = 'kitchen-admin-auth'
 /** Refresh access token this many ms before expiry. */
 const accessSkewMs = 60_000
+
+const postLogoutRedirectUri =
+  import.meta.env.VITE_OIDC_POST_LOGOUT_REDIRECT_URI ??
+  `${window.location.origin}/login`
 
 export type KitchenIdentity = {
   sub: string
@@ -17,6 +22,8 @@ export type KitchenIdentity = {
   patient: boolean
   accessToken: string
   refreshToken: string
+  /** Used as id_token_hint for RP-initiated logout. */
+  idToken?: string | null
   expiresAt: number
 }
 
@@ -80,6 +87,27 @@ export function readIdentity(): KitchenIdentity | null {
 export function clearIdentity(): void {
   localStorage.removeItem(storageKey)
   sessionStorage.removeItem(storageKey)
+  localStorage.removeItem(verifierKey)
+  localStorage.removeItem(stateKey)
+}
+
+/**
+ * End the POCCH Identity browser session so the next sign-in asks for
+ * employee ID and password instead of silently reusing SSO cookies.
+ *
+ * Uses RP-initiated logout (GET) so Identity can clear its HttpOnly SSO
+ * cookie. An id_token_hint skips the confirmation screen when present.
+ */
+export function endIdentitySession(idToken?: string | null): void {
+  sessionStorage.setItem(forceLoginKey, '1')
+
+  const url = new URL('/oauth/logout', issuer)
+  url.searchParams.set('client_id', clientId)
+  url.searchParams.set('post_logout_redirect_uri', postLogoutRedirectUri)
+  if (idToken) {
+    url.searchParams.set('id_token_hint', idToken)
+  }
+  window.location.assign(url.toString())
 }
 
 function persistIdentity(identity: KitchenIdentity): void {
@@ -136,6 +164,7 @@ async function refreshIdentity(
           ...current,
           accessToken: tokens.access_token,
           refreshToken: tokens.refresh_token || current.refreshToken,
+          idToken: tokens.id_token || current.idToken,
           expiresAt: Date.now() + tokens.expires_in * 1000,
         }
 
@@ -315,8 +344,7 @@ async function buildAuthorizeUrl(): Promise<string> {
       ),
     ),
   )
-  const url = new URL('/oauth/authorize', issuer)
-  url.search = new URLSearchParams({
+  const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -325,7 +353,13 @@ async function buildAuthorizeUrl(): Promise<string> {
     nonce: base64Url(crypto.getRandomValues(new Uint8Array(16))),
     code_challenge: challenge,
     code_challenge_method: 'S256',
-  }).toString()
+  })
+  if (sessionStorage.getItem(forceLoginKey) === '1') {
+    params.set('prompt', 'login')
+    sessionStorage.removeItem(forceLoginKey)
+  }
+  const url = new URL('/oauth/authorize', issuer)
+  url.search = params.toString()
   return url.toString()
 }
 
@@ -389,6 +423,7 @@ async function finishSignIn(query: URLSearchParams): Promise<KitchenIdentity> {
     patient: claims.patient === true,
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token,
+    idToken: tokens.id_token,
     expiresAt: Date.now() + tokens.expires_in * 1000,
   }
   localStorage.removeItem(stateKey)

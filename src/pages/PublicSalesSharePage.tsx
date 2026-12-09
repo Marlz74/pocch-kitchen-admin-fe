@@ -209,6 +209,70 @@ export function PublicSalesSharePage() {
               )}
             </section>
 
+            <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+              <div className="mb-4">
+                <h3 className="text-sm font-semibold text-ink">Orders</h3>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Processed orders with line items
+                </p>
+              </div>
+
+              {!summary.orders?.length ? (
+                <p className="rounded-xl bg-canvas px-4 py-8 text-center text-sm text-ink-muted">
+                  No orders in this period.
+                </p>
+              ) : (
+                <ul className="space-y-4">
+                  {summary.orders.map((order) => (
+                    <li
+                      key={order.id}
+                      className="rounded-xl border border-border bg-canvas/50 px-4 py-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-ink">
+                            {order.order_number}
+                          </p>
+                          <p className="mt-0.5 text-xs text-ink-muted">
+                            {order.channel_label}
+                            {order.customer_name
+                              ? ` · ${order.customer_name}`
+                              : ''}
+                            {order.ordered_at
+                              ? ` · ${new Date(order.ordered_at).toLocaleString()}`
+                              : ''}
+                          </p>
+                        </div>
+                        <p className="shrink-0 text-sm font-semibold tabular-nums text-ink">
+                          {formatNaira(order.total_kobo)}
+                        </p>
+                      </div>
+                      {order.items.length > 0 ? (
+                        <ul className="mt-3 space-y-1.5 border-t border-border pt-3">
+                          {order.items.map((item, index) => (
+                            <li
+                              key={`${order.id}-${index}`}
+                              className="flex items-baseline justify-between gap-3 text-sm"
+                            >
+                              <p className="min-w-0 text-ink">
+                                <span className="tabular-nums text-ink-muted">
+                                  {item.quantity}×
+                                </span>{' '}
+                                {item.meal_name}
+                              </p>
+                              <p className="shrink-0 tabular-nums text-ink-muted">
+                                {formatNaira(item.line_total_kobo)}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
             <footer className="flex flex-col gap-1 px-1 text-xs text-ink-faint sm:flex-row sm:items-center sm:justify-between">
               <p>
                 Generated

@@ -7,6 +7,7 @@ import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
 import {
   fetchOrder,
   fetchOrders,
+  confirmBankTransferPayment,
   updateOrderStatus,
   verifyOrderPayment,
   type Order,
@@ -57,8 +58,12 @@ function itemsSummary(order: Order) {
 function nextStatusAction(
   status: string,
 ): { label: string; status: string } | null {
-  if (status === 'pending') return { label: 'Prepare', status: 'preparing' }
-  if (status === 'preparing') return { label: 'Mark ready', status: 'ready' }
+  if (status === 'awaiting_approval') {
+    return { label: 'Confirm payment', status: 'preparing' }
+  }
+  if (status === 'pending' || status === 'preparing') {
+    return { label: 'Mark ready', status: 'ready' }
+  }
   if (status === 'ready') return { label: 'Complete', status: 'completed' }
   return null
 }
@@ -78,6 +83,7 @@ const statusTone: Record<
   'brand' | 'info' | 'success' | 'warn' | 'neutral' | 'danger'
 > = {
   awaiting_payment: 'neutral',
+  awaiting_approval: 'warn',
   pending: 'warn',
   preparing: 'info',
   ready: 'brand',
@@ -116,6 +122,7 @@ export function OrdersPage() {
   const [verifyBusy, setVerifyBusy] = useState(false)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [confirmCancel, setConfirmCancel] = useState<Order | null>(null)
+  const [confirmPayment, setConfirmPayment] = useState<Order | null>(null)
 
   const kitchenUuid = useMemo(() => {
     if (workspaceKitchen === 'all') return kitchens[0]?.id ?? ''
@@ -249,10 +256,22 @@ export function OrdersPage() {
     setPage(1)
   }
 
+  function requestStatus(order: Order, status: string) {
+    if (order.status === 'awaiting_approval' && status === 'preparing') {
+      setConfirmPayment(order)
+      return
+    }
+    void onStatus(order, status)
+  }
+
   async function onStatus(order: Order, status: string) {
     setStatusBusyId(order.id)
+    const confirmingPayment =
+      order.status === 'awaiting_approval' && status === 'preparing'
     try {
-      const updated = await updateOrderStatus(order.id, status)
+      const updated = confirmingPayment
+        ? await confirmBankTransferPayment(order.id)
+        : await updateOrderStatus(order.id, status)
       setSelectedOrder((current) =>
         current?.id === updated.id ? updated : current,
       )
@@ -260,6 +279,9 @@ export function OrdersPage() {
         toast.success('Order cancelled')
         setConfirmCancel(null)
         setSelectedOrder(null)
+      } else if (confirmingPayment) {
+        toast.success('Payment confirmed')
+        setConfirmPayment(null)
       } else if (status === 'completed') {
         toast.success('Order completed')
       }
@@ -269,38 +291,67 @@ export function OrdersPage() {
         await loadHistory(kitchenUuid)
       }
     } catch (error) {
-      toast.error('Could not update status', {
-        description: errorMessage(error, 'Try again.'),
-      })
+      toast.error(
+        confirmingPayment ? 'Could not confirm payment' : 'Could not update status',
+        {
+          description: errorMessage(error, 'Try again.'),
+        },
+      )
     } finally {
       setStatusBusyId(null)
     }
   }
 
+  function requestVerifyPayment(order: Order) {
+    if (
+      order.channel === 'bank_transfer' ||
+      order.status === 'awaiting_approval'
+    ) {
+      setConfirmPayment(order)
+      return
+    }
+    void onVerifyPayment(order)
+  }
+
   async function onVerifyPayment(order: Order) {
-    const reference = order.payment?.reference ?? order.payment_reference
-    if (!reference) return
     setVerifyBusy(true)
     try {
-      const result = await verifyOrderPayment(reference)
-      if (result.order) {
-        setSelectedOrder(result.order)
+      if (
+        order.channel === 'bank_transfer' ||
+        order.status === 'awaiting_approval'
+      ) {
+        const updated = await confirmBankTransferPayment(order.id)
+        setSelectedOrder(updated)
         setOrders((current) =>
-          current.map((row) => (row.id === result.order?.id ? result.order : row)),
+          current.map((row) => (row.id === updated.id ? updated : row)),
+        )
+        setConfirmPayment(null)
+        toast.success('Payment confirmed')
+      } else {
+        const reference = order.payment?.reference ?? order.payment_reference
+        if (!reference) return
+        const result = await verifyOrderPayment(reference)
+        if (result.order) {
+          setSelectedOrder(result.order)
+          setOrders((current) =>
+            current.map((row) =>
+              row.id === result.order?.id ? result.order : row,
+            ),
+          )
+        }
+        toast.success(
+          result.payment.status === 'success'
+            ? 'Payment confirmed with provider'
+            : `Payment status: ${result.payment.status ?? 'unknown'}`,
         )
       }
-      toast.success(
-        result.payment.status === 'success'
-          ? 'Payment confirmed with provider'
-          : `Payment status: ${result.payment.status ?? 'unknown'}`,
-      )
       if (tab === 'queue') {
         setBoardReloadToken((token) => token + 1)
       } else if (tab === 'history' && kitchenUuid) {
         await loadHistory(kitchenUuid)
       }
     } catch (error) {
-      toast.error('Could not verify payment', {
+      toast.error('Could not confirm payment', {
         description: errorMessage(error, 'Try again.'),
       })
     } finally {
@@ -555,9 +606,9 @@ export function OrdersPage() {
         canVerifyPayment={canVerifyPayment}
         showActions={tab === 'queue'}
         onClose={() => setSelectedOrder(null)}
-        onAdvance={(order, status) => void onStatus(order, status)}
+        onAdvance={(order, status) => requestStatus(order, status)}
         onCancelRequest={(order) => setConfirmCancel(order)}
-        onVerifyPayment={(order) => void onVerifyPayment(order)}
+        onVerifyPayment={(order) => requestVerifyPayment(order)}
       />
 
       <ConfirmDialog
@@ -577,6 +628,43 @@ export function OrdersPage() {
         }}
         onConfirm={() => {
           if (confirmCancel) void onStatus(confirmCancel, 'cancelled')
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmPayment != null}
+        title="Confirm this payment?"
+        description={
+          confirmPayment ? (
+            <>
+              Confirm only if {formatNaira(confirmPayment.total_kobo)} for{' '}
+              <strong>{confirmPayment.order_number}</strong>
+              {confirmPayment.staff_name || confirmPayment.customer_name
+                ? ` (${confirmPayment.staff_name ?? confirmPayment.customer_name})`
+                : ''}{' '}
+              is in the kitchen account. The order moves to Preparing.
+            </>
+          ) : null
+        }
+        confirmLabel="Confirm payment"
+        cancelLabel="Not yet"
+        busy={
+          statusBusyId === confirmPayment?.id ||
+          (verifyBusy && confirmPayment != null)
+        }
+        onCancel={() => {
+          if (statusBusyId == null && !verifyBusy) setConfirmPayment(null)
+        }}
+        onConfirm={() => {
+          if (!confirmPayment) return
+          if (
+            confirmPayment.channel === 'bank_transfer' ||
+            confirmPayment.status === 'awaiting_approval'
+          ) {
+            void onVerifyPayment(confirmPayment)
+          } else {
+            void onStatus(confirmPayment, 'preparing')
+          }
         }}
       />
     </div>
@@ -606,7 +694,16 @@ function OrderPaymentPanel({
 }) {
   const payment = order.payment
   const attempts = order.payments?.length ? order.payments : payment ? [payment] : []
-  if (attempts.length === 0 && order.channel !== 'gateway') return null
+  if (
+    attempts.length === 0 &&
+    order.channel !== 'gateway' &&
+    order.channel !== 'bank_transfer'
+  ) {
+    return null
+  }
+
+  const isBankTransfer = order.channel === 'bank_transfer'
+  const needsBankConfirm = order.status === 'awaiting_approval'
 
   return (
     <div className="rounded-xl border border-border bg-canvas/60 px-3 py-3">
@@ -614,10 +711,24 @@ function OrderPaymentPanel({
         <div>
           <h3 className="text-sm font-semibold text-ink">Payment</h3>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Provider status for this order
+            {isBankTransfer
+              ? 'Staff bank transfer — confirm before preparing'
+              : 'Provider status for this order'}
           </p>
         </div>
-        {canVerify && (payment?.reference || order.payment_reference) ? (
+        {canVerify && needsBankConfirm ? (
+          <Button
+            type="button"
+            className="h-9 rounded-xl px-3 text-xs"
+            disabled={verifyBusy}
+            onClick={() => onVerify(order)}
+          >
+            {verifyBusy ? 'Confirming…' : 'Confirm payment'}
+          </Button>
+        ) : null}
+        {canVerify &&
+        !isBankTransfer &&
+        (payment?.reference || order.payment_reference) ? (
           <Button
             type="button"
             variant="secondary"
@@ -629,6 +740,43 @@ function OrderPaymentPanel({
           </Button>
         ) : null}
       </div>
+
+      {isBankTransfer ? (
+        <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-xs text-ink-muted">Account name</dt>
+            <dd className="font-medium text-ink">
+              {order.payout_account_name ?? '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Account number</dt>
+            <dd className="font-medium tabular-nums text-ink">
+              {order.payout_account_number ?? '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Bank</dt>
+            <dd className="font-medium text-ink">
+              {order.payout_bank_name ?? '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-ink-muted">Staff</dt>
+            <dd className="font-medium text-ink">
+              {order.staff_name ?? order.customer_name ?? '—'}
+            </dd>
+          </div>
+          {order.payment_declared_at ? (
+            <div className="sm:col-span-2">
+              <dt className="text-xs text-ink-muted">Claimed paid</dt>
+              <dd className="font-medium text-ink">
+                {formatOrderTime(order.payment_declared_at)}
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
 
       {attempts.length === 0 ? (
         <p className="mt-3 text-sm text-ink-muted">No payment attempt recorded yet.</p>
@@ -733,7 +881,7 @@ function OrderDetailDrawer({
               tone={statusTone[order.status] ?? 'neutral'}
               className="capitalize"
             >
-              {order.status}
+              {order.status === 'pending' ? 'preparing' : order.status.replaceAll('_', ' ')}
             </Badge>
             <Badge tone={tillChannelTone(order.channel)}>
               {orderPaymentLabel(order)}

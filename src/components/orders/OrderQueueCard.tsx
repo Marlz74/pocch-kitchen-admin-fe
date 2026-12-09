@@ -116,12 +116,25 @@ export function OrderQueueCard({
       </p>
 
       <div className="mt-3 space-y-2">
+        {order.status === 'awaiting_approval' ? (
+          <Button
+            type="button"
+            className="h-9 w-full rounded-xl"
+            disabled={busy}
+            onClick={() => onStatusChange(order, 'preparing')}
+          >
+            {busy ? 'Confirming…' : 'Confirm payment'}
+          </Button>
+        ) : null}
         <Select
           label="Status"
           value={
             statusOptions.some((o) => o.value === order.status)
               ? order.status
-              : (statusOptions[0]?.value ?? order.status)
+              : statusOptions.some((o) => o.value === 'preparing') &&
+                  order.status === 'pending'
+                ? 'preparing'
+                : (statusOptions[0]?.value ?? order.status)
           }
           options={statusOptions}
           onChange={(value) => {

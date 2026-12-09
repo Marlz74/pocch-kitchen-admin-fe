@@ -1,4 +1,9 @@
-import { clearIdentity, ensureIdentity, readIdentity } from '../auth/identity'
+import {
+  clearIdentity,
+  endIdentitySession,
+  ensureIdentity,
+  readIdentity,
+} from '../auth/identity'
 
 const apiBase =
   import.meta.env.VITE_KITCHEN_API_URL ?? 'http://localhost:8000/api/v1'
@@ -93,6 +98,7 @@ export async function ensureKitchenSession(): Promise<void> {
 }
 
 export async function logoutKitchenSession(): Promise<void> {
+  const idToken = readIdentity()?.idToken ?? null
   try {
     await ensureCsrfCookie()
     await requestRaw<null>('/auth/logout', {
@@ -105,6 +111,8 @@ export async function logoutKitchenSession(): Promise<void> {
     resetKitchenSessionFlag()
     clearIdentity()
   }
+  // Full-page Identity logout clears SSO cookies, then returns to /login.
+  endIdentitySession(idToken)
 }
 
 export async function apiGet<T>(

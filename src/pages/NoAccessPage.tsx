@@ -7,8 +7,11 @@ export function NoAccessPage() {
   const navigate = useNavigate()
 
   async function onSignOut() {
-    await logoutKitchenSession()
-    navigate('/login', { replace: true })
+    try {
+      await logoutKitchenSession()
+    } catch {
+      navigate('/login', { replace: true })
+    }
   }
 
   return (

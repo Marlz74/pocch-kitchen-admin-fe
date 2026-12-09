@@ -1,12 +1,16 @@
 /** Mirrors backend OrderStatus transition rules. */
 
-export type BoardStatus = 'pending' | 'preparing' | 'ready' | 'completed'
+export type BoardStatus =
+  | 'awaiting_approval'
+  | 'preparing'
+  | 'ready'
+  | 'completed'
 
 export const BOARD_COLUMNS: Array<{
   id: BoardStatus
   label: string
 }> = [
-  { id: 'pending', label: 'Pending' },
+  { id: 'awaiting_approval', label: 'Awaiting approval' },
   { id: 'preparing', label: 'Preparing' },
   { id: 'ready', label: 'Ready' },
   { id: 'completed', label: 'Completed' },
@@ -14,7 +18,10 @@ export const BOARD_COLUMNS: Array<{
 
 const TRANSITIONS: Record<string, string[]> = {
   awaiting_payment: ['cancelled'],
-  pending: ['preparing', 'ready', 'completed', 'cancelled'],
+  // Confirm payment is a dedicated action → preparing.
+  awaiting_approval: ['cancelled'],
+  // Legacy `pending` folds into Preparing on the board.
+  pending: ['ready', 'completed', 'cancelled'],
   preparing: ['ready', 'completed', 'cancelled'],
   ready: ['completed', 'cancelled'],
   completed: [],
@@ -30,12 +37,23 @@ export function canTransitionTo(from: string, to: string): boolean {
   return allowedTransitions(from).includes(to)
 }
 
+/** Map API status onto a board column (`pending` folds into Preparing). */
+export function boardColumnForStatus(status: string): BoardStatus | null {
+  if (status === 'pending') return 'preparing'
+  if (isBoardStatus(status)) return status
+  return null
+}
+
 /** Status options for the card dropdown (board columns only). */
 export function boardStatusOptions(current: string): Array<{
   value: string
   label: string
 }> {
-  const allowed = new Set([current, ...allowedTransitions(current)])
+  const column = boardColumnForStatus(current) ?? current
+  const allowed = new Set([
+    column,
+    ...allowedTransitions(current).filter((status) => status !== 'pending'),
+  ])
   return BOARD_COLUMNS.filter((col) => allowed.has(col.id)).map((col) => ({
     value: col.id,
     label: col.label,

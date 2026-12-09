@@ -33,7 +33,7 @@ export type Order = {
   order_number: string
   kitchen_id: string
   kitchen_name: string
-  /** Till payment: cash | pos; staff app: wallet | gateway (legacy: staff) */
+  /** Till: pos; staff app: wallet | bank_transfer | gateway (legacy) */
   channel: string
   channel_label?: string
   /** Concrete provider when channel is gateway (e.g. Paystack). */
@@ -41,6 +41,12 @@ export type Order = {
   payment_reference?: string | null
   payment?: OrderPayment | null
   payments?: OrderPayment[]
+  payout_account_name?: string | null
+  payout_account_number?: string | null
+  payout_bank_name?: string | null
+  payment_declared_at?: string | null
+  payment_verified_at?: string | null
+  payment_verified_by_name?: string | null
   refund?: {
     id: string
     amount_kobo: number
@@ -146,7 +152,7 @@ export async function quoteOrder(payload: {
 export async function createOrder(payload: {
   kitchen_uuid: string
   /** Till payment only — staff buyer is user_uuid */
-  channel: 'cash' | 'pos'
+  channel: 'pos'
   customer_name?: string
   customer_phone?: string
   user_uuid?: string
@@ -186,6 +192,11 @@ export async function updateOrderStatus(
   status: string,
 ): Promise<Order> {
   const { data } = await apiPost<Order>(`/orders/${id}/status`, { status })
+  return data
+}
+
+export async function confirmBankTransferPayment(id: string): Promise<Order> {
+  const { data } = await apiPost<Order>(`/orders/${id}/verify-payment`)
   return data
 }
 

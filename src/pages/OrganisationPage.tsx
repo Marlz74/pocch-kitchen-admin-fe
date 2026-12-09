@@ -38,6 +38,9 @@ type KitchenFormState = {
   name: string
   opensAt: string
   closesAt: string
+  payoutAccountName: string
+  payoutAccountNumber: string
+  payoutBankName: string
   isActive: boolean
 }
 
@@ -45,6 +48,9 @@ const emptyForm = (): KitchenFormState => ({
   name: '',
   opensAt: '07:00',
   closesAt: '16:00',
+  payoutAccountName: '',
+  payoutAccountNumber: '',
+  payoutBankName: '',
   isActive: true,
 })
 
@@ -115,6 +121,9 @@ export function OrganisationPage() {
       name: kitchen.name,
       opensAt: timeInputValue(kitchen.opens_at, '07:00'),
       closesAt: timeInputValue(kitchen.closes_at, '16:00'),
+      payoutAccountName: kitchen.payout_account_name ?? '',
+      payoutAccountNumber: kitchen.payout_account_number ?? '',
+      payoutBankName: kitchen.payout_bank_name ?? '',
       isActive: kitchen.is_active,
     })
     setDialogOpen(true)
@@ -140,6 +149,9 @@ export function OrganisationPage() {
         name: form.name.trim(),
         opens_at: form.opensAt,
         closes_at: form.closesAt,
+        payout_account_name: form.payoutAccountName.trim() || null,
+        payout_account_number: form.payoutAccountNumber.trim() || null,
+        payout_bank_name: form.payoutBankName.trim() || null,
         is_active: form.isActive,
       }
       if (editing) {
@@ -207,6 +219,21 @@ export function OrganisationPage() {
       className: 'text-ink-muted',
       cell: (row) =>
         `${timeInputValue(row.opens_at, '07:00')} – ${timeInputValue(row.closes_at, '16:00')}`,
+    },
+    {
+      id: 'payout',
+      header: 'Staff payout',
+      cell: (row) =>
+        row.has_payout_account ? (
+          <div className="text-sm">
+            <p className="font-medium text-ink">{row.payout_bank_name}</p>
+            <p className="text-xs text-ink-muted">
+              {row.payout_account_name} · {row.payout_account_number}
+            </p>
+          </div>
+        ) : (
+          <span className="text-xs text-ink-muted">Not set</span>
+        ),
     },
     {
       id: 'status',
@@ -422,10 +449,10 @@ function KitchenDialog({
           {editing ? 'Edit kitchen' : 'Add kitchen'}
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Name and opening hours for this kitchen.
+          Hours and the bank account staff transfer to when paying manually.
         </p>
 
-        <div className="mt-5 space-y-4">
+        <div className="mt-5 max-h-[70vh] space-y-4 overflow-y-auto pr-1">
           <FormField label="Name" htmlFor="kitchen-name" required>
             <Input
               id="kitchen-name"
@@ -455,6 +482,52 @@ function KitchenDialog({
                 className="h-10 rounded-xl"
               />
             </FormField>
+          </div>
+          <div className="rounded-xl border border-border bg-canvas/50 p-3.5">
+            <p className="text-sm font-semibold text-ink">Staff bank payout</p>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Shown on staff checkout for bank transfer orders. Leave blank to
+              disable that payment method.
+            </p>
+            <div className="mt-3 space-y-3">
+              <FormField label="Account name" htmlFor="kitchen-payout-name">
+                <Input
+                  id="kitchen-payout-name"
+                  value={form.payoutAccountName}
+                  onChange={(e) =>
+                    onChange({ ...form, payoutAccountName: e.target.value })
+                  }
+                  placeholder="POCCH Kitchen"
+                  className="h-10 rounded-xl"
+                />
+              </FormField>
+              <FormField
+                label="Account number"
+                htmlFor="kitchen-payout-number"
+              >
+                <Input
+                  id="kitchen-payout-number"
+                  value={form.payoutAccountNumber}
+                  onChange={(e) =>
+                    onChange({ ...form, payoutAccountNumber: e.target.value })
+                  }
+                  placeholder="0123456789"
+                  inputMode="numeric"
+                  className="h-10 rounded-xl"
+                />
+              </FormField>
+              <FormField label="Bank name" htmlFor="kitchen-payout-bank">
+                <Input
+                  id="kitchen-payout-bank"
+                  value={form.payoutBankName}
+                  onChange={(e) =>
+                    onChange({ ...form, payoutBankName: e.target.value })
+                  }
+                  placeholder="GTBank"
+                  className="h-10 rounded-xl"
+                />
+              </FormField>
+            </div>
           </div>
           <label className="flex cursor-pointer items-center gap-3 text-sm text-ink">
             <input

@@ -25,6 +25,30 @@ export type PublicSalesChannelRow = {
   total_kobo: number
 }
 
+export type PublicSalesOrderItem = {
+  meal_name: string
+  quantity: number
+  unit_base_price_kobo: number
+  unit_discount_kobo: number
+  unit_price_kobo: number
+  line_total_kobo: number
+  discount_bps: number
+}
+
+export type PublicSalesOrder = {
+  id: string
+  order_number: string
+  status: string
+  channel: string
+  channel_label: string
+  customer_name?: string | null
+  subtotal_kobo: number
+  discount_kobo: number
+  total_kobo: number
+  ordered_at?: string | null
+  items: PublicSalesOrderItem[]
+}
+
 export type PublicSalesSummary = {
   from: string
   to: string
@@ -41,6 +65,7 @@ export type PublicSalesSummary = {
   gross_sales_kobo: number
   average_order_kobo: number
   by_channel: PublicSalesChannelRow[]
+  orders?: PublicSalesOrder[]
   expires_at?: string | null
   generated_at?: string
 }

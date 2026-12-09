@@ -1,32 +1,29 @@
 /** Till payment + list filter helpers for orders. */
 
-export type TillChannel = 'pos' | 'cash'
-export type OrderChannelFilter = 'all' | TillChannel
+export type TillChannel = 'pos'
+export type OrderChannelFilter = 'all' | TillChannel | 'cash'
 export type BuyerType = 'guest' | 'staff'
 
-/** Queue / History filter — till payment only (Cash last). Staff is a buyer, not a channel. */
+/** Queue / History filter — till payment is POS only (cash kept for historical filters). */
 export const ORDER_CHANNEL_FILTER_OPTIONS: Array<{
   value: OrderChannelFilter
   label: string
 }> = [
   { value: 'all', label: 'All channels' },
   { value: 'pos', label: 'Card / POS' },
-  { value: 'cash', label: 'Cash' },
 ]
 
-/** Counter payment select — Card/POS first, Cash last. */
+/** Counter payment select — POS only. */
 export const TILL_PAYMENT_OPTIONS: Array<{
   value: TillChannel
   label: string
-}> = [
-  { value: 'pos', label: 'Card / POS' },
-  { value: 'cash', label: 'Cash' },
-]
+}> = [{ value: 'pos', label: 'Card / POS' }]
 
 export function tillChannelLabel(channel: string): string {
   if (channel === 'pos') return 'Card / POS'
   if (channel === 'cash') return 'Cash'
   if (channel === 'wallet') return 'Wallet'
+  if (channel === 'bank_transfer') return 'Bank transfer'
   if (channel === 'gateway') return 'Card / transfer'
   if (channel === 'staff') return 'Staff account'
   return channel
@@ -52,13 +49,14 @@ export function orderPaymentLabel(order: {
   return tillChannelLabel(order.channel)
 }
 
-/** Badge tone for till payment — Card/POS blue, Cash green, Wallet brand. */
+/** Badge tone for till payment — Card/POS blue, Cash green (legacy), Wallet brand. */
 export function tillChannelTone(
   channel: string,
 ): 'info' | 'success' | 'warn' | 'neutral' | 'brand' {
   if (channel === 'pos') return 'info'
   if (channel === 'cash') return 'success'
   if (channel === 'wallet') return 'brand'
+  if (channel === 'bank_transfer') return 'info'
   if (channel === 'gateway') return 'info'
   if (channel === 'staff') return 'warn'
   return 'neutral'

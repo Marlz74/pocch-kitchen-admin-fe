@@ -1,32 +1,28 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ApiError } from '../api/client'
 import {
   fetchFinanceDashboard,
-  fetchLedgerTypes,
   fetchPaymentIssues,
   type FinanceSummary,
-  type LedgerTransaction,
-  type LedgerTypeOption,
   type PaymentIssue,
   type WalletLiability,
 } from '../api/finance'
 import { verifyOrderPayment } from '../api/orders'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
-import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
+import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
+import { DataTable } from '../components/patterns/DataTable'
 import { EmptyState } from '../components/patterns/EmptyState'
 import { PageHeader } from '../components/patterns/PageHeader'
 import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { StatCard } from '../components/patterns/StatCard'
-import { Badge, Button, DateRangeFilter, Input, Select, type DateRangeValue } from '../components/ui'
+import { Badge, Button, DateRangeFilter, Input, type DateRangeValue } from '../components/ui'
 import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
 import { formatNaira } from '../lib/money'
-
-const PAGE_SIZE = 20
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof ApiError) return error.message
@@ -58,47 +54,27 @@ function rangeBounds(range: DateRangeValue): { from: string; to: string } {
 }
 
 function channelLabel(channel: string) {
-  if (channel === 'cash') return 'Cash'
   if (channel === 'pos') return 'POS'
+  if (channel === 'wallet') return 'Wallet'
   return channel
 }
 
-function friendlyAccountLabel(name: string | null, code: string | null) {
-  const source = name || code || 'Account'
-  return source
-    .replace(/^POS clearing/i, 'POS balance')
-    .replace(/^Cash till/i, 'Cash balance')
-    .replace(/^Sales —/i, 'Sales —')
-    .replace(/POS_CLEARING_/i, 'POS balance · ')
-    .replace(/CASH_TILL_/i, 'Cash balance · ')
-    .replace(/SALES_/i, 'Sales · ')
-    .replace(/STAFF_WALLET_LIABILITY/i, 'Staff wallets')
-    .replace(/STAFF_MEAL_GRANT/i, 'Staff grants')
-    .replace(/_/g, ' ')
-}
-
-function friendlyDescription(description: string | null) {
-  if (!description) return '—'
-  return description
-    .replace(/^Till sale\s+/i, 'Counter sale ')
-    .replace(/\((cash)\)/i, '· Cash')
-    .replace(/\((pos)\)/i, '· POS')
+/** Finance summary only surfaces till POS and staff wallet. */
+function visibleSalesChannels(
+  rows: FinanceSummary['sales_by_channel'],
+): FinanceSummary['sales_by_channel'] {
+  return rows.filter(
+    (row) => row.channel === 'pos' || row.channel === 'wallet',
+  )
 }
 
 export function FinancePage() {
-  const { kitchen, kitchenLabel, kitchenUuid } = useWorkspaceScope()
+  const { kitchenLabel, kitchenUuid } = useWorkspaceScope()
   const { hasPermission } = useMe()
   const canVerifyPayment = hasPermission('payments.verify')
   const [loading, setLoading] = useState(true)
   const [summary, setSummary] = useState<FinanceSummary | null>(null)
   const [liability, setLiability] = useState<WalletLiability | null>(null)
-  const [rows, setRows] = useState<LedgerTransaction[]>([])
-  const [meta, setMeta] = useState<PageMeta>(emptyPageMeta(PAGE_SIZE))
-  const [page, setPage] = useState(1)
-  const [types, setTypes] = useState<LedgerTypeOption[]>([])
-  const [type, setType] = useState('all')
-  const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [dateRange, setDateRange] = useState<DateRangeValue>({ preset: 'month' })
   const [paymentIssues, setPaymentIssues] = useState<PaymentIssue[]>([])
   const [issuesMeta, setIssuesMeta] = useState<PageMeta>(emptyPageMeta(10))
@@ -107,11 +83,7 @@ export function FinancePage() {
   const [debouncedIssuesQuery, setDebouncedIssuesQuery] = useState('')
   const [issuesLoading, setIssuesLoading] = useState(true)
   const [verifyBusyRef, setVerifyBusyRef] = useState<string | null>(null)
-
-  useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
-    return () => window.clearTimeout(id)
-  }, [query])
+  const [confirmIssue, setConfirmIssue] = useState<PaymentIssue | null>(null)
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedIssuesQuery(issuesQuery.trim()), 300)
@@ -122,33 +94,19 @@ export function FinancePage() {
     setIssuesPage(1)
   }, [debouncedIssuesQuery, kitchenUuid])
 
-  useEffect(() => {
-    setPage(1)
-  }, [kitchen, kitchenUuid, dateRange, type, debouncedQuery])
-
-  useEffect(() => {
-    void fetchLedgerTypes()
-      .then(setTypes)
-      .catch(() => setTypes([]))
-  }, [])
-
   async function load() {
     setLoading(true)
     try {
       const bounds = rangeBounds(dateRange)
       const result = await fetchFinanceDashboard({
         kitchen_uuid: kitchenUuid ?? undefined,
-        type: type === 'all' ? undefined : type,
         from: bounds.from,
         to: bounds.to,
-        search: debouncedQuery || undefined,
-        page,
-        perPage: PAGE_SIZE,
+        page: 1,
+        perPage: 5,
       })
       setSummary(result.summary)
       setLiability(result.liability)
-      setRows(result.transactions.items)
-      setMeta(result.transactions.meta)
     } catch (error) {
       toast.error('Could not load finance', {
         description: errorMessage(error, 'Try again.'),
@@ -161,7 +119,7 @@ export function FinancePage() {
   useEffect(() => {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kitchen, kitchenUuid, dateRange, page, type, debouncedQuery])
+  }, [kitchenUuid, dateRange])
 
   async function loadPaymentIssues() {
     setIssuesLoading(true)
@@ -194,14 +152,18 @@ export function FinancePage() {
     setVerifyBusyRef(reference)
     try {
       const result = await verifyOrderPayment(reference)
+      setConfirmIssue(null)
       toast.success(
         result.payment.status === 'success'
-          ? 'Payment confirmed with provider'
+          ? issue.issue === 'pack_transfer_awaiting'
+            ? 'Pack payment confirmed'
+            : 'Payment confirmed'
           : `Payment status: ${result.payment.status ?? 'unknown'}`,
       )
       await loadPaymentIssues()
+      await load()
     } catch (error) {
-      toast.error('Could not verify payment', {
+      toast.error('Could not confirm payment', {
         description: errorMessage(error, 'Try again.'),
       })
     } finally {
@@ -209,55 +171,9 @@ export function FinancePage() {
     }
   }
 
-  const columns = useMemo<DataTableColumn<LedgerTransaction>[]>(
-    () => [
-      {
-        id: 'when',
-        header: 'When',
-        cell: (row) =>
-          row.posted_at ? new Date(row.posted_at).toLocaleString() : '—',
-      },
-      {
-        id: 'type',
-        header: 'What happened',
-        cell: (row) => (
-          <div>
-            <p className="font-medium text-ink">{row.type_label}</p>
-            {row.order_number ? (
-              <p className="text-xs text-ink-muted">{row.order_number}</p>
-            ) : null}
-          </div>
-        ),
-      },
-      {
-        id: 'description',
-        header: 'Details',
-        cell: (row) => (
-          <p className="text-ink">{friendlyDescription(row.description)}</p>
-        ),
-      },
-      {
-        id: 'entries',
-        header: 'Money movement',
-        cell: (row) => (
-          <ul className="space-y-0.5 text-xs">
-            {row.entries.map((entry, index) => (
-              <li key={`${row.id}-${index}`} className="tabular-nums text-ink-muted">
-                <span className="font-medium text-ink">
-                  {entry.direction === 'debit' ? 'In' : 'Out'}
-                </span>{' '}
-                {friendlyAccountLabel(entry.account_name, entry.account_code)} ·{' '}
-                {formatNaira(entry.amount_kobo)}
-              </li>
-            ))}
-          </ul>
-        ),
-      },
-    ],
-    [],
-  )
-
   const stats = summary?.stats
+  const awaitingApproval = stats?.awaiting_approval_count ?? 0
+  const recentConfirmed = summary?.recent_confirmed_payments ?? []
 
   return (
     <div className="space-y-6 animate-fade">
@@ -269,46 +185,68 @@ export function FinancePage() {
         <>
           <PageHeader
             title="Finance"
-            description={`Sales, balances, and staff wallet funds · ${kitchenLabel}`}
+            description={`Sales and money in · ${kitchenLabel}`}
             actions={
               <DateRangeFilter value={dateRange} onChange={setDateRange} />
             }
           />
 
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
               label="Total sales"
               value={formatNaira(stats?.sales_kobo ?? 0)}
-              hint={`${stats?.order_count ?? 0} confirmed orders in this period`}
+              hint={`${stats?.order_count ?? 0} paid orders in this period`}
             />
             <StatCard
-              label="Recorded in books"
-              value={formatNaira(stats?.ledger_sales_posted_kobo ?? 0)}
-              hint="Sales posted to the ledger in this period"
+              label="Staff discount"
+              value={formatNaira(stats?.discount_kobo ?? 0)}
+              hint="Discount given on staff orders"
             />
             <StatCard
-              label="Cash balance"
-              value={formatNaira(stats?.cash_till_kobo ?? 0)}
-              hint="Lifetime cash till balance (all time)"
-            />
-            <StatCard
-              label="POS balance"
+              label="POS"
               value={formatNaira(stats?.pos_clearing_kobo ?? 0)}
-              hint="Lifetime POS clearing balance (all time)"
+              hint="POS clearing balance"
             />
             <StatCard
-              label="Gateway clearing"
-              value={formatNaira(stats?.gateway_clearing_kobo ?? 0)}
-              hint="Paystack clearing balance (all time)"
+              label="Waiting approval"
+              value={String(awaitingApproval)}
+              hint={
+                awaitingApproval > 0
+                  ? 'Bank transfers staff marked as paid'
+                  : 'No bank transfers waiting'
+              }
             />
           </div>
+
+          {awaitingApproval > 0 ? (
+            <section className="rounded-xl border border-warn/30 bg-warn-muted/40 p-5 shadow-sm">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-ink">
+                    {awaitingApproval} bank transfer
+                    {awaitingApproval === 1 ? '' : 's'} need confirmation
+                  </h2>
+                  <p className="mt-0.5 text-xs text-ink-muted">
+                    Confirm in Orders after you see the money in the kitchen
+                    account.
+                  </p>
+                </div>
+                <Link
+                  to="/orders?tab=queue"
+                  className="inline-flex h-10 items-center justify-center rounded-full bg-brand px-4 text-sm font-semibold text-white"
+                >
+                  Open order board
+                </Link>
+              </div>
+            </section>
+          ) : null}
 
           <section className="rounded-xl border border-border bg-surface p-5 shadow-md">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-ink">Payment issues</h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Gateway payments that need a verify or follow-up
+                  Pack transfers and payments that need a confirm or follow-up
                 </p>
               </div>
               <Input
@@ -325,7 +263,7 @@ export function FinancePage() {
             ) : paymentIssues.length === 0 ? (
               <EmptyState
                 title="No payment issues"
-                description="Stuck or overdue gateway payments will show here."
+                description="Pack transfers waiting for confirm will show here."
                 className="mt-4 border-0 shadow-none"
               />
             ) : (
@@ -338,21 +276,11 @@ export function FinancePage() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-semibold text-ink">
-                          {issue.order?.order_number ?? 'Order'}
+                          {issue.order?.order_number ??
+                            issue.pack_name ??
+                            'Payment'}
                         </p>
                         <Badge tone="warn">{issue.issue_label}</Badge>
-                        <Badge
-                          tone={
-                            issue.payment.status === 'success'
-                              ? 'success'
-                              : issue.payment.status === 'failed'
-                                ? 'danger'
-                                : 'neutral'
-                          }
-                          className="capitalize"
-                        >
-                          {issue.payment.status ?? 'unknown'}
-                        </Badge>
                       </div>
                       <p className="mt-1 text-sm text-ink-muted">
                         {formatNaira(issue.payment.amount_kobo)}
@@ -375,11 +303,13 @@ export function FinancePage() {
                           variant="secondary"
                           className="h-9 rounded-xl px-3 text-xs"
                           disabled={verifyBusyRef === issue.payment.reference}
-                          onClick={() => void onVerifyIssue(issue)}
+                          onClick={() => setConfirmIssue(issue)}
                         >
                           {verifyBusyRef === issue.payment.reference
-                            ? 'Verifying…'
-                            : 'Verify'}
+                            ? 'Confirming…'
+                            : issue.issue === 'pack_transfer_awaiting'
+                              ? 'Confirm payment'
+                              : 'Verify'}
                         </Button>
                       ) : null}
                     </div>
@@ -401,27 +331,80 @@ export function FinancePage() {
 
           <div className="grid gap-4 lg:grid-cols-3">
             <section className="rounded-xl border border-border bg-surface p-5 shadow-md lg:col-span-2">
-              <h2 className="text-sm font-semibold text-ink">Staff wallet funds</h2>
+              <h2 className="text-sm font-semibold text-ink">How people paid</h2>
               <p className="mt-0.5 text-xs text-ink-muted">
-                Prepaid credit still sitting on staff wallets
+                Sales split by payment method for this period
               </p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                <StatCard
-                  label="In the books"
-                  value={formatNaira(liability?.ledger_liability_kobo ?? 0)}
-                  hint="Wallet liability in the ledger (all centres)"
-                />
-                <StatCard
-                  label="On staff wallets"
-                  value={formatNaira(liability?.wallets_sum_kobo ?? 0)}
-                  hint="Sum of current staff wallet balances"
-                />
-                <StatCard
-                  label="Difference"
-                  value={formatNaira(liability?.variance_kobo ?? 0)}
-                  hint="Should be ₦0 when books match wallets"
-                />
+              <ul className="mt-4 space-y-3">
+                {visibleSalesChannels(summary?.sales_by_channel ?? []).length ===
+                0 ? (
+                  <li className="text-sm text-ink-muted">No sales in this period.</li>
+                ) : (
+                  visibleSalesChannels(summary?.sales_by_channel ?? []).map(
+                    (row) => (
+                      <li
+                        key={row.channel}
+                        className="flex items-center justify-between gap-3 text-sm"
+                      >
+                        <span className="font-medium text-ink">
+                          {channelLabel(row.channel)}
+                        </span>
+                        <span className="tabular-nums text-ink-muted">
+                          {formatNaira(row.sales_kobo)} · {row.order_count}{' '}
+                          {row.order_count === 1 ? 'order' : 'orders'}
+                        </span>
+                      </li>
+                    ),
+                  )
+                )}
+              </ul>
+
+              <div className="mt-6 border-t border-border pt-4">
+                <h3 className="text-sm font-semibold text-ink">
+                  Recently confirmed transfers
+                </h3>
+                {recentConfirmed.length === 0 ? (
+                  <p className="mt-2 text-sm text-ink-muted">
+                    Confirmed bank transfers will appear here.
+                  </p>
+                ) : (
+                  <ul className="mt-3 divide-y divide-border rounded-xl border border-border">
+                    {recentConfirmed.map((row) => (
+                      <li
+                        key={row.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"
+                      >
+                        <div>
+                          <p className="font-medium text-ink">{row.order_number}</p>
+                          <p className="text-xs text-ink-muted">
+                            {row.staff_name ?? 'Staff'}
+                            {row.verified_at
+                              ? ` · ${new Date(row.verified_at).toLocaleString()}`
+                              : ''}
+                          </p>
+                        </div>
+                        <span className="tabular-nums font-medium text-ink">
+                          {formatNaira(row.total_kobo)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
+            </section>
+
+            <section className="rounded-xl border border-border bg-surface p-5 shadow-md">
+              <h2 className="text-sm font-semibold text-ink">Staff wallet credit</h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Prepaid balance still on staff wallets
+              </p>
+              <p className="mt-4 text-2xl font-semibold tabular-nums text-ink">
+                {formatNaira(liability?.wallets_sum_kobo ?? 0)}
+              </p>
+              <p className="mt-1 text-xs text-ink-muted">
+                Company grants this period:{' '}
+                {formatNaira(stats?.grant_expense_kobo ?? 0)}
+              </p>
               <div className="mt-4">
                 {(liability?.wallets.length ?? 0) === 0 ? (
                   <p className="text-sm text-ink-muted">
@@ -435,7 +418,9 @@ export function FinancePage() {
                         header: 'Staff',
                         cell: (row) => (
                           <div>
-                            <p className="font-medium text-ink">{row.user_name || '—'}</p>
+                            <p className="font-medium text-ink">
+                              {row.user_name || '—'}
+                            </p>
                             <p className="text-xs text-ink-muted">
                               {row.employee_number ?? ''}
                             </p>
@@ -451,99 +436,42 @@ export function FinancePage() {
                     ]}
                     rows={liability?.wallets ?? []}
                     getRowId={(row) => row.wallet_id}
-                    minWidthClassName="min-w-[20rem]"
+                    minWidthClassName="min-w-[16rem]"
                     className="border-0 shadow-none"
                   />
                 )}
               </div>
             </section>
-
-            <section className="rounded-xl border border-border bg-surface p-5 shadow-md">
-              <h2 className="text-sm font-semibold text-ink">How customers paid</h2>
-              <p className="mt-0.5 text-xs text-ink-muted">Sales split by payment method</p>
-              <ul className="mt-4 space-y-3">
-                {(summary?.sales_by_channel.length ?? 0) === 0 ? (
-                  <li className="text-sm text-ink-muted">No sales in this period.</li>
-                ) : (
-                  summary?.sales_by_channel.map((row) => (
-                    <li key={row.channel} className="flex items-center justify-between gap-3 text-sm">
-                      <span className="font-medium text-ink">
-                        {channelLabel(row.channel)}
-                      </span>
-                      <span className="tabular-nums text-ink-muted">
-                        {formatNaira(row.sales_kobo)} · {row.order_count}{' '}
-                        {row.order_count === 1 ? 'order' : 'orders'}
-                      </span>
-                    </li>
-                  ))
-                )}
-              </ul>
-              <div className="mt-6 border-t border-border pt-4">
-                <p className="text-xs text-ink-muted">Company grants to staff</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums text-ink">
-                  {formatNaira(stats?.grant_expense_kobo ?? 0)}
-                </p>
-              </div>
-            </section>
           </div>
-
-          <section className="rounded-xl border border-border bg-surface p-5 shadow-md">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">Transaction history</h2>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  Every sale and wallet grant recorded for this period
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search order number…"
-                  className="w-56"
-                />
-                <Select
-                  label="Type"
-                  value={type}
-                  onChange={setType}
-                  options={[
-                    { value: 'all', label: 'All types' },
-                    ...types.map((item) => ({
-                      value: item.value,
-                      label: item.label,
-                    })),
-                  ]}
-                />
-              </div>
-            </div>
-
-            {rows.length === 0 ? (
-              <EmptyState
-                title="No transactions yet"
-                description="Counter sales and staff wallet grants will show up here."
-                className="mt-4 border-0 shadow-none"
-              />
-            ) : (
-              <div className="mt-4">
-                <DataTable
-                  columns={columns}
-                  rows={rows}
-                  getRowId={(row) => row.id}
-                  minWidthClassName="min-w-[40rem]"
-                  className="border-0 shadow-none"
-                />
-                <Pagination
-                  page={meta.currentPage}
-                  pageSize={meta.perPage}
-                  total={meta.total}
-                  onPageChange={setPage}
-                  className="mt-4"
-                />
-              </div>
-            )}
-          </section>
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmIssue)}
+        title="Confirm this payment?"
+        description={
+          confirmIssue ? (
+            <>
+              Confirm only if {formatNaira(confirmIssue.payment.amount_kobo)} for{' '}
+              <strong>
+                {confirmIssue.order?.order_number ??
+                  confirmIssue.pack_name ??
+                  confirmIssue.payment.reference}
+              </strong>{' '}
+              is in the kitchen account.
+            </>
+          ) : null
+        }
+        confirmLabel="Confirm payment"
+        cancelLabel="Not yet"
+        busy={verifyBusyRef === confirmIssue?.payment.reference}
+        onCancel={() => {
+          if (!verifyBusyRef) setConfirmIssue(null)
+        }}
+        onConfirm={() => {
+          if (confirmIssue) void onVerifyIssue(confirmIssue)
+        }}
+      />
     </div>
   )
 }

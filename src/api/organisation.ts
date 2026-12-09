@@ -7,6 +7,10 @@ export type Kitchen = {
   name: string
   opens_at: string
   closes_at: string
+  payout_account_name?: string | null
+  payout_account_number?: string | null
+  payout_bank_name?: string | null
+  has_payout_account?: boolean
   is_active: boolean
 }
 
@@ -39,6 +43,9 @@ export async function createKitchen(payload: {
   name: string
   opens_at?: string
   closes_at?: string
+  payout_account_name?: string | null
+  payout_account_number?: string | null
+  payout_bank_name?: string | null
   is_active?: boolean
 }): Promise<Kitchen> {
   const { data } = await apiPost<Kitchen>('/kitchens', payload)
@@ -51,6 +58,9 @@ export async function updateKitchen(
     name: string
     opens_at: string
     closes_at: string
+    payout_account_name: string | null
+    payout_account_number: string | null
+    payout_bank_name: string | null
     is_active: boolean
   }>,
 ): Promise<Kitchen> {

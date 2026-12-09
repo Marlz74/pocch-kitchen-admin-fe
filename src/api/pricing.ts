@@ -1,4 +1,4 @@
-import { apiGet, apiPatch, apiPost } from './client'
+import { apiDelete, apiGet, apiPatch, apiPost } from './client'
 import { mapPageMeta, type Paginated } from './pagination'
 
 export type DiscountScopeType =
@@ -7,6 +7,8 @@ export type DiscountScopeType =
   | 'category'
   | 'kitchen_category'
   | 'meal'
+
+export type DiscountType = 'percent' | 'flat'
 
 export type DiscountRule = {
   id: string
@@ -17,8 +19,10 @@ export type DiscountRule = {
   category_name: string | null
   meal_id: string | null
   meal_name: string | null
+  discount_type: DiscountType
   discount_bps: number
   discount_percent: number
+  discount_flat_kobo: number | null
   effective_from: string
   effective_to: string | null
   is_active: boolean
@@ -27,6 +31,7 @@ export type DiscountRule = {
 
 export type EntitlementSettings = {
   staff_daily_discount_limit: number
+  default_flat_subsidy_kobo?: number
 }
 
 export async function fetchDiscountRules(params: {
@@ -55,7 +60,9 @@ export async function createDiscountRule(payload: {
   kitchen_uuid?: string
   category_uuid?: string
   meal_uuid?: string
-  discount_bps: number
+  discount_type: DiscountType
+  discount_bps?: number
+  discount_flat_kobo?: number
   effective_from: string
   effective_to?: string
   is_active?: boolean
@@ -67,7 +74,9 @@ export async function createDiscountRule(payload: {
 export async function updateDiscountRule(
   id: string,
   payload: {
+    discount_type?: DiscountType
     discount_bps?: number
+    discount_flat_kobo?: number | null
     effective_to?: string | null
     is_active?: boolean
   },
@@ -77,6 +86,10 @@ export async function updateDiscountRule(
     payload,
   )
   return data
+}
+
+export async function deleteDiscountRule(id: string): Promise<void> {
+  await apiDelete(`/pricing/discount-rules/${id}`)
 }
 
 export async function fetchEntitlementSettings(): Promise<EntitlementSettings> {

@@ -9,6 +9,8 @@ export type FinanceSummary = {
   stats: {
     sales_kobo: number
     order_count: number
+    awaiting_approval_count?: number
+    discount_kobo?: number
     ledger_sales_posted_kobo: number
     wallet_liability_kobo: number
     grant_expense_kobo: number
@@ -20,6 +22,14 @@ export type FinanceSummary = {
     channel: string
     order_count: number
     sales_kobo: number
+  }>
+  recent_confirmed_payments?: Array<{
+    id: string
+    order_number: string
+    staff_name: string | null
+    total_kobo: number
+    channel: string
+    verified_at: string | null
   }>
   generated_at: string
 }
@@ -149,6 +159,7 @@ export type PaymentIssue = {
   issue_label: string
   payment: OrderPayment
   order: Order | null
+  pack_name?: string | null
 }
 
 export async function fetchPaymentIssues(params?: {

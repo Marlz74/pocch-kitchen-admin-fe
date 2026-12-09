@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { toast } from 'sonner'
 import { ApiError } from '../../api/client'
-import { fetchOrders, updateOrderStatus, type Order } from '../../api/orders'
+import {
+  confirmBankTransferPayment,
+  fetchOrders,
+  updateOrderStatus,
+  type Order,
+} from '../../api/orders'
 import { emptyPageMeta, type PageMeta } from '../../api/pagination'
 import { Button } from '../ui'
 import { cn } from '../../lib/cn'
@@ -11,8 +16,8 @@ import {
 } from '../../lib/orderChannels'
 import {
   BOARD_COLUMNS,
+  boardColumnForStatus,
   canTransitionTo,
-  isBoardStatus,
   isCompletedToday,
   todayIsoDate,
   type BoardStatus,
@@ -22,7 +27,9 @@ import {
   type OrderUpdatedPayload,
 } from '../../realtime/useKitchenOrdersChannel'
 import { OrderQueueCard } from './OrderQueueCard'
+import { ConfirmDialog } from '../patterns/ConfirmDialog'
 import { EmptyState } from '../patterns/EmptyState'
+import { formatNaira } from '../../lib/money'
 
 const COLUMN_PAGE_SIZE = 12
 
@@ -88,13 +95,14 @@ export function OrdersQueueBoard({
   onLogCounter,
 }: OrdersQueueBoardProps) {
   const [columns, setColumns] = useState<Record<BoardStatus, ColumnState>>({
-    pending: emptyColumn(),
+    awaiting_approval: emptyColumn(),
     preparing: emptyColumn(),
     ready: emptyColumn(),
     completed: emptyColumn(),
   })
   const [busyId, setBusyId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<BoardStatus | null>(null)
+  const [confirmPayment, setConfirmPayment] = useState<Order | null>(null)
   const loadGen = useRef(0)
 
   const setColumn = useCallback(
@@ -112,6 +120,44 @@ export function OrdersQueueBoard({
     async (status: BoardStatus, page: number, append: boolean) => {
       setColumn(status, append ? { loadingMore: true } : { loading: true })
       try {
+        // Preparing also absorbs legacy `pending` rows.
+        if (status === 'preparing' && !append) {
+          const [preparing, pending] = await Promise.all([
+            fetchOrders({
+              kitchen_uuid: kitchenUuid,
+              status: 'preparing',
+              search: search || undefined,
+              channel,
+              page: 1,
+              perPage: COLUMN_PAGE_SIZE,
+            }),
+            fetchOrders({
+              kitchen_uuid: kitchenUuid,
+              status: 'pending',
+              search: search || undefined,
+              channel,
+              page: 1,
+              perPage: COLUMN_PAGE_SIZE,
+            }),
+          ])
+          const byId = new Map<string, Order>()
+          for (const row of [...pending.items, ...preparing.items]) {
+            byId.set(row.id, row)
+          }
+          const items = [...byId.values()]
+          setColumn(status, {
+            items,
+            meta: {
+              ...preparing.meta,
+              total: preparing.meta.total + pending.meta.total,
+            },
+            page: 1,
+            loading: false,
+            loadingMore: false,
+          })
+          return
+        }
+
         const result = await fetchOrders({
           kitchen_uuid: kitchenUuid,
           status,
@@ -141,7 +187,7 @@ export function OrdersQueueBoard({
   useEffect(() => {
     const gen = ++loadGen.current
     setColumns({
-      pending: emptyColumn(),
+      awaiting_approval: emptyColumn(),
       preparing: emptyColumn(),
       ready: emptyColumn(),
       completed: emptyColumn(),
@@ -175,8 +221,8 @@ export function OrdersQueueBoard({
   }
 
   function upsertOrderOnBoard(order: Order) {
-    const status = order.status
-    if (!isBoardStatus(status)) {
+    const column = boardColumnForStatus(order.status)
+    if (!column) {
       removeOrderFromBoard(order.id)
       return
     }
@@ -185,7 +231,7 @@ export function OrdersQueueBoard({
       return
     }
     // Completed column is today-only — older completes leave the board.
-    if (status === 'completed' && !isCompletedToday(order)) {
+    if (column === 'completed' && !isCompletedToday(order)) {
       removeOrderFromBoard(order.id)
       return
     }
@@ -207,9 +253,9 @@ export function OrdersQueueBoard({
         }
       }
 
-      const target = next[status]
+      const target = next[column]
       const exists = target.items.some((row) => row.id === order.id)
-      next[status] = {
+      next[column] = {
         ...target,
         items: exists
           ? target.items.map((row) => (row.id === order.id ? order : row))
@@ -223,9 +269,27 @@ export function OrdersQueueBoard({
     })
   }
 
+  function requestMoveOrder(order: Order, nextStatus: string) {
+    if (order.status === nextStatus) return
+    if (order.status === 'pending' && nextStatus === 'preparing') return
+
+    if (order.status === 'awaiting_approval' && nextStatus === 'preparing') {
+      setConfirmPayment(order)
+      return
+    }
+
+    void moveOrder(order, nextStatus)
+  }
+
   async function moveOrder(order: Order, nextStatus: string) {
     if (order.status === nextStatus) return
-    if (!canTransitionTo(order.status, nextStatus)) {
+    // Legacy pending already sits in Preparing — no-op when "moved" there.
+    if (order.status === 'pending' && nextStatus === 'preparing') return
+
+    const confirmingPayment =
+      order.status === 'awaiting_approval' && nextStatus === 'preparing'
+
+    if (!confirmingPayment && !canTransitionTo(order.status, nextStatus)) {
       toast.error('That status move is not allowed')
       return
     }
@@ -244,18 +308,26 @@ export function OrdersQueueBoard({
     onSelectedOrderPatch?.({ ...order, status: nextStatus })
 
     try {
-      const updated = await updateOrderStatus(order.id, nextStatus)
+      const updated = confirmingPayment
+        ? await confirmBankTransferPayment(order.id)
+        : await updateOrderStatus(order.id, nextStatus)
       upsertOrderOnBoard(updated)
       onSelectedOrderPatch?.(updated)
-      if (nextStatus === 'completed') {
+      setConfirmPayment(null)
+      if (confirmingPayment) {
+        toast.success('Payment confirmed')
+      } else if (nextStatus === 'completed') {
         toast.success('Order completed')
       }
     } catch (error) {
       upsertOrderOnBoard(previous)
       onSelectedOrderPatch?.(previous)
-      toast.error('Could not update status', {
-        description: errorMessage(error, 'Try again.'),
-      })
+      toast.error(
+        confirmingPayment ? 'Could not confirm payment' : 'Could not update status',
+        {
+          description: errorMessage(error, 'Try again.'),
+        },
+      )
     } finally {
       setBusyId(null)
     }
@@ -263,7 +335,12 @@ export function OrdersQueueBoard({
 
   function onLiveOrder(payload: OrderUpdatedPayload) {
     const { order, change } = payload
-    if (change === 'created' && order.status === 'pending') {
+    if (
+      change === 'created' &&
+      (order.status === 'preparing' ||
+        order.status === 'pending' ||
+        order.status === 'awaiting_approval')
+    ) {
       toast.message(`New order ${order.order_number}`)
     }
     if (order.status === 'cancelled') {
@@ -305,7 +382,7 @@ export function OrdersQueueBoard({
         .find((row) => row.id === orderId)
 
     if (!order) return
-    void moveOrder(order, status)
+    requestMoveOrder(order, status)
   }
 
   const totalVisible = BOARD_COLUMNS.reduce(
@@ -391,7 +468,7 @@ export function OrdersQueueBoard({
                         onOpen={onOpenDetails}
                         onCancelRequest={onCancelRequest}
                         onStatusChange={(row, status) => {
-                          void moveOrder(row, status)
+                          requestMoveOrder(row, status)
                         }}
                       />
                     ))
@@ -417,6 +494,32 @@ export function OrdersQueueBoard({
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmPayment)}
+        title="Confirm this payment?"
+        description={
+          confirmPayment ? (
+            <>
+              Confirm only if {formatNaira(confirmPayment.total_kobo)} for{' '}
+              <strong>{confirmPayment.order_number}</strong>
+              {confirmPayment.staff_name || confirmPayment.customer_name
+                ? ` (${confirmPayment.staff_name ?? confirmPayment.customer_name})`
+                : ''}{' '}
+              is in the kitchen account. The order moves to Preparing.
+            </>
+          ) : null
+        }
+        confirmLabel="Confirm payment"
+        cancelLabel="Not yet"
+        busy={busyId === confirmPayment?.id}
+        onCancel={() => {
+          if (busyId == null) setConfirmPayment(null)
+        }}
+        onConfirm={() => {
+          if (confirmPayment) void moveOrder(confirmPayment, 'preparing')
+        }}
+      />
     </div>
   )
 }

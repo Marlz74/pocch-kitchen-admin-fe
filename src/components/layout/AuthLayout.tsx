@@ -13,8 +13,8 @@ const slides = [
     body: 'Set daily limits, packs, and grants — with a full activity history.',
   },
   {
-    title: 'From counter\nto cash-up.',
-    body: 'Cash, card, and online payments stay reconciled in one view.',
+    title: 'From counter\nto close of day.',
+    body: 'Card / POS sales and the kitchen queue in one place.',
   },
 ]
 

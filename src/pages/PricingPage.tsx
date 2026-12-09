@@ -7,13 +7,16 @@ import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
 import { fetchCategories, fetchMeals, type Meal, type MenuCategory } from '../api/menu'
 import {
   createDiscountRule,
+  deleteDiscountRule,
   fetchDiscountRules,
   fetchEntitlementSettings,
   updateDiscountRule,
   updateEntitlementSettings,
   type DiscountRule,
   type DiscountScopeType,
+  type DiscountType,
 } from '../api/pricing'
+import { formatNaira, nairaToKobo, parseNairaInput } from '../lib/money'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
@@ -77,7 +80,9 @@ type RuleForm = {
   kitchen_uuid: string
   category_uuid: string
   meal_uuid: string
+  discount_type: DiscountType
   discount_percent: string
+  discount_flat_naira: string
   effective_from: string
   effective_to: string
   is_active: boolean
@@ -88,7 +93,9 @@ const emptyRuleForm = (): RuleForm => ({
   kitchen_uuid: '',
   category_uuid: '',
   meal_uuid: '',
+  discount_type: 'flat',
   discount_percent: '20',
+  discount_flat_naira: '1000',
   effective_from: toLocalInput(new Date().toISOString()),
   effective_to: '',
   is_active: true,
@@ -100,11 +107,22 @@ function ruleToForm(rule: DiscountRule): RuleForm {
     kitchen_uuid: rule.kitchen_id ?? '',
     category_uuid: rule.category_id ?? '',
     meal_uuid: rule.meal_id ?? '',
+    discount_type: rule.discount_type ?? 'percent',
     discount_percent: String(rule.discount_percent),
+    discount_flat_naira: String(
+      Math.round((rule.discount_flat_kobo ?? 100000) / 100),
+    ),
     effective_from: toLocalInput(rule.effective_from),
     effective_to: toLocalInput(rule.effective_to),
     is_active: rule.is_active,
   }
+}
+
+function formatRuleDiscount(rule: DiscountRule) {
+  if (rule.discount_type === 'flat') {
+    return formatNaira(rule.discount_flat_kobo ?? 0)
+  }
+  return `${rule.discount_percent}%`
 }
 
 export function PricingPage() {
@@ -125,6 +143,7 @@ export function PricingPage() {
   const [saving, setSaving] = useState(false)
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false)
   const [toggleConfirm, setToggleConfirm] = useState<DiscountRule | null>(null)
+  const [deleteConfirm, setDeleteConfirm] = useState<DiscountRule | null>(null)
 
   async function loadRules() {
     setLoading(true)
@@ -251,10 +270,18 @@ export function PricingPage() {
   }
 
   function validateRuleForm(): boolean {
-    const percent = Number(form.discount_percent)
-    if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
-      toast.error('Discount must be 0–100%')
-      return false
+    if (form.discount_type === 'percent') {
+      const percent = Number(form.discount_percent)
+      if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+        toast.error('Discount must be 0–100%')
+        return false
+      }
+    } else {
+      const naira = parseNairaInput(form.discount_flat_naira)
+      if (naira === null || naira < 1) {
+        toast.error('Flat subsidy must be at least ₦1')
+        return false
+      }
     }
     if (!editingRule && !form.effective_from) {
       toast.error('Start date is required')
@@ -295,16 +322,27 @@ export function PricingPage() {
       return
     }
 
-    const percent = Number(form.discount_percent)
     const needsKitchen =
       form.scope_type === 'kitchen' || form.scope_type === 'kitchen_category'
     const needsMeal = form.scope_type === 'meal'
+    const discountPayload =
+      form.discount_type === 'flat'
+        ? {
+            discount_type: 'flat' as const,
+            discount_flat_kobo: nairaToKobo(
+              parseNairaInput(form.discount_flat_naira) ?? 1000,
+            ),
+          }
+        : {
+            discount_type: 'percent' as const,
+            discount_bps: Math.round(Number(form.discount_percent) * 100),
+          }
 
     setSaving(true)
     try {
       if (editingRule) {
         await updateDiscountRule(editingRule.id, {
-          discount_bps: Math.round(percent * 100),
+          ...discountPayload,
           effective_to: form.effective_to
             ? fromLocalInput(form.effective_to)
             : null,
@@ -321,7 +359,7 @@ export function PricingPage() {
               ? form.category_uuid
               : undefined,
           meal_uuid: needsMeal ? form.meal_uuid : undefined,
-          discount_bps: Math.round(percent * 100),
+          ...discountPayload,
           effective_from: fromLocalInput(form.effective_from),
           effective_to: form.effective_to
             ? fromLocalInput(form.effective_to)
@@ -366,6 +404,23 @@ export function PricingPage() {
     }
   }
 
+  async function applyDelete() {
+    if (!deleteConfirm) return
+    setSaving(true)
+    try {
+      await deleteDiscountRule(deleteConfirm.id)
+      setDeleteConfirm(null)
+      toast.success('Discount rule deleted')
+      await loadRules()
+    } catch (error) {
+      toast.error('Could not delete rule', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const columns = useMemo<DataTableColumn<DiscountRule>[]>(
     () => [
       {
@@ -384,7 +439,14 @@ export function PricingPage() {
         id: 'discount',
         header: 'Discount',
         className: 'tabular-nums',
-        cell: (rule) => `${rule.discount_percent}%`,
+        cell: (rule) => (
+          <div>
+            <p className="font-medium text-ink">{formatRuleDiscount(rule)}</p>
+            <p className="text-xs text-ink-muted capitalize">
+              {rule.discount_type === 'flat' ? 'Flat / order' : 'Percent'}
+            </p>
+          </div>
+        ),
       },
       {
         id: 'window',
@@ -430,6 +492,14 @@ export function PricingPage() {
             >
               {rule.is_active ? 'Deactivate' : 'Activate'}
             </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-9 rounded-xl border-danger/30 bg-danger-muted px-3 text-danger hover:border-danger/50"
+              onClick={() => setDeleteConfirm(rule)}
+            >
+              Delete
+            </Button>
           </div>
         ),
       },
@@ -450,7 +520,7 @@ export function PricingPage() {
     <div className="space-y-6 animate-fade">
       <PageHeader
         title="Pricing"
-        description="Staff discount rules and daily discount. Most specific scope wins at checkout."
+        description="Staff subsidy rules and daily entitlement. Flat ₦1,000 off per order is the default; percent rules remain available. Most specific scope wins at checkout."
         actions={
           <Button
             type="button"
@@ -661,22 +731,55 @@ export function PricingPage() {
               ) : null}
             </>
           )}
-          <FormField label="Discount %" htmlFor="discount-percent" required>
-            <Input
-              id="discount-percent"
-              type="number"
-              min={0}
-              max={100}
-              step={0.01}
-              value={form.discount_percent}
-              onChange={(event) =>
-                setForm((current) => ({
-                  ...current,
-                  discount_percent: event.target.value,
-                }))
-              }
-            />
-          </FormField>
+          <Select
+            label="Discount type"
+            value={form.discount_type}
+            options={[
+              { value: 'flat', label: 'Flat amount (per order)' },
+              { value: 'percent', label: 'Percent' },
+            ]}
+            onChange={(value) =>
+              setForm((current) => ({
+                ...current,
+                discount_type: value as DiscountType,
+              }))
+            }
+            fullWidth
+          />
+          {form.discount_type === 'flat' ? (
+            <FormField label="Flat subsidy (₦)" htmlFor="discount-flat" required>
+              <Input
+                id="discount-flat"
+                type="number"
+                min={1}
+                step={1}
+                value={form.discount_flat_naira}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    discount_flat_naira: event.target.value,
+                  }))
+                }
+              />
+            </FormField>
+          ) : (
+            <FormField label="Discount %" htmlFor="discount-percent" required>
+              <Input
+                id="discount-percent"
+                type="number"
+                min={0}
+                max={100}
+                step={0.01}
+                value={form.discount_percent}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    discount_percent: event.target.value,
+                  }))
+                }
+              />
+            </FormField>
+          )}
           {!editingRule ? (
             <FormField label="Effective from" htmlFor="effective-from" required>
               <Input
@@ -744,7 +847,9 @@ export function PricingPage() {
               {form.scope_type.replaceAll('_', ' ')}
             </span>
             {' · '}
-            {form.discount_percent}% staff discount
+            {form.discount_type === 'flat'
+              ? `₦${form.discount_flat_naira || '0'} flat / order`
+              : `${form.discount_percent}% staff discount`}
             {form.effective_to ? ' with an end date' : ' with no end date'}. Most
             specific active rules win at checkout.
           </>
@@ -773,6 +878,19 @@ export function PricingPage() {
           if (!saving) setToggleConfirm(null)
         }}
         onConfirm={() => void applyToggle()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteConfirm)}
+        title="Delete this discount rule?"
+        description="This permanently removes the rule. Past orders keep their recorded prices."
+        confirmLabel="Delete rule"
+        tone="danger"
+        busy={saving}
+        onCancel={() => {
+          if (!saving) setDeleteConfirm(null)
+        }}
+        onConfirm={() => void applyDelete()}
       />
     </div>
   )

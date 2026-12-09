@@ -85,7 +85,6 @@ export const permissionsCatalog: Permission[] = [
   { key: 'orders.view_own', module: 'orders', description: 'View own orders' },
   { key: 'orders.create', module: 'orders', description: 'Place staff orders' },
   { key: 'orders.update_status', module: 'orders', description: 'Update kitchen fulfilment status' },
-  { key: 'orders.cash_checkout', module: 'orders', description: 'Log cash counter orders' },
   { key: 'orders.pos_checkout', module: 'orders', description: 'Log POS counter orders' },
   { key: 'menu.view', module: 'menu', description: 'View meals and availability' },
   { key: 'menu.manage', module: 'menu', description: 'Manage meals and availability' },
@@ -187,7 +186,6 @@ export const accessRoles: AccessRole[] = [
     permissionKeys: [
       'orders.view',
       'orders.update_status',
-      'orders.cash_checkout',
       'orders.pos_checkout',
       'menu.view',
       'menu.manage',
@@ -206,7 +204,6 @@ export const accessRoles: AccessRole[] = [
     permissionKeys: [
       'orders.view',
       'orders.update_status',
-      'orders.cash_checkout',
       'orders.pos_checkout',
       'menu.view',
       'menu.manage',
