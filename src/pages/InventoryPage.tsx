@@ -367,7 +367,7 @@ export function InventoryPage() {
               Waste
             </Button>
             <Button variant="ghost" onClick={() => openAction(row, 'set_count')}>
-              Set count
+              Update quantity
             </Button>
             <Button
               variant="ghost"
