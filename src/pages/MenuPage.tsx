@@ -16,6 +16,7 @@ import {
 } from '../api/menu'
 import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
+import { fetchStockItems } from '../api/stock'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
 import { Drawer } from '../components/patterns/Drawer'
@@ -55,6 +56,7 @@ type DayRow = {
   portions: string
   isAvailable: boolean
   remaining: number | null
+  inventoryLinked: boolean
 }
 
 function errorMessage(error: unknown, fallback: string) {
@@ -180,7 +182,7 @@ export function MenuPage() {
   }
 
   async function loadBoard(selectedId: string, date: string) {
-    const [mealResult, availability] = await Promise.all([
+    const [mealResult, availability, stockResult] = await Promise.all([
       fetchMeals({
         kitchen_uuid: selectedId,
         active_only: true,
@@ -192,17 +194,40 @@ export function MenuPage() {
         availableOn: date,
         perPage: 100,
       }),
+      fetchStockItems({
+        kitchen_uuid: selectedId,
+        active_only: true,
+        perPage: 100,
+      }).catch(() => ({ items: [] as Awaited<ReturnType<typeof fetchStockItems>>['items'] })),
     ])
     const byMeal = new Map(availability.items.map((row) => [row.meal_id, row]))
+    const stockByMeal = new Map(
+      stockResult.items
+        .filter((item) => item.meal?.id)
+        .map((item) => [item.meal!.id, item] as const),
+    )
     setBoardMeta(mealResult.meta)
     setDayRows(
       mealResult.items.map((meal) => {
         const slot = byMeal.get(meal.id)
+        const stock = stockByMeal.get(meal.id)
+        const linked = Boolean(slot?.inventory_linked) || Boolean(stock)
+        const sellableFromStock = stock
+          ? Math.floor(
+              Math.max(0, stock.remaining_quantity) /
+                Math.max(1, stock.meal?.quantity_per_sale ?? 1),
+            )
+          : null
         return {
           meal,
           portions: String(slot?.portions_total ?? 0),
           isAvailable: slot?.is_available ?? false,
-          remaining: slot ? slot.portions_remaining : null,
+          remaining: linked
+            ? (slot?.sellable_remaining ?? sellableFromStock)
+            : slot
+              ? slot.portions_remaining
+              : null,
+          inventoryLinked: linked,
         }
       }),
     )
@@ -503,9 +528,12 @@ export function MenuPage() {
         available_on: boardDate,
         items: dayRows.map((row) => ({
           meal_uuid: row.meal.id,
-          portions_total: row.isAvailable
-            ? Math.max(0, Number(row.portions || 0))
-            : 0,
+          // Linked meals ignore daily portions; stock is the source of truth.
+          portions_total: row.inventoryLinked
+            ? 0
+            : row.isAvailable
+              ? Math.max(0, Number(row.portions || 0))
+              : 0,
           is_available: row.isAvailable,
         })),
       })
@@ -861,19 +889,30 @@ export function MenuPage() {
                           return (
                             <li
                               key={row.meal.id}
-                              className="grid gap-4 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_9.5rem_5.5rem_4.5rem] sm:items-center"
+                              className={cn(
+                                'grid gap-4 px-4 py-3.5 sm:items-center',
+                                row.inventoryLinked
+                                  ? 'sm:grid-cols-[minmax(0,1fr)_9.5rem_4.5rem]'
+                                  : 'sm:grid-cols-[minmax(0,1fr)_9.5rem_5.5rem_4.5rem]',
+                              )}
                             >
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <p className="font-medium text-ink">
                                     {row.meal.name}
                                   </p>
+                                  {row.inventoryLinked ? (
+                                    <Badge tone="neutral">Inventory</Badge>
+                                  ) : null}
                                   {soldOut ? (
                                     <Badge tone="warn">Sold out</Badge>
                                   ) : null}
                                 </div>
                                 <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
                                   {formatNaira(row.meal.price_kobo)}
+                                  {row.inventoryLinked
+                                    ? ' · left follows stock'
+                                    : null}
                                 </p>
                               </div>
 
@@ -886,35 +925,39 @@ export function MenuPage() {
                                 onCheckedChange={(checked) =>
                                   updateDayRow(row.meal.id, {
                                     isAvailable: checked,
-                                    portions: checked
-                                      ? row.portions === '0'
-                                        ? '20'
-                                        : row.portions
-                                      : '0',
+                                    portions: row.inventoryLinked
+                                      ? '0'
+                                      : checked
+                                        ? row.portions === '0'
+                                          ? '20'
+                                          : row.portions
+                                        : '0',
                                   })
                                 }
                               />
 
-                              <div className="flex flex-col gap-1">
-                                <label
-                                  htmlFor={`portions-${row.meal.id}`}
-                                  className="text-xs font-medium text-ink-muted"
-                                >
-                                  Portions
-                                </label>
-                                <Input
-                                  id={`portions-${row.meal.id}`}
-                                  value={row.portions}
-                                  disabled={!row.isAvailable}
-                                  onChange={(e) =>
-                                    updateDayRow(row.meal.id, {
-                                      portions: e.target.value.replace(/\D/g, ''),
-                                    })
-                                  }
-                                  className="h-9 w-full rounded-xl tabular-nums"
-                                  inputMode="numeric"
-                                />
-                              </div>
+                              {row.inventoryLinked ? null : (
+                                <div className="flex flex-col gap-1">
+                                  <label
+                                    htmlFor={`portions-${row.meal.id}`}
+                                    className="text-xs font-medium text-ink-muted"
+                                  >
+                                    Portions
+                                  </label>
+                                  <Input
+                                    id={`portions-${row.meal.id}`}
+                                    value={row.portions}
+                                    disabled={!row.isAvailable}
+                                    onChange={(e) =>
+                                      updateDayRow(row.meal.id, {
+                                        portions: e.target.value.replace(/\D/g, ''),
+                                      })
+                                    }
+                                    className="h-9 w-full rounded-xl tabular-nums"
+                                    inputMode="numeric"
+                                  />
+                                </div>
+                              )}
 
                               <div
                                 className={cn(
@@ -1140,7 +1183,7 @@ export function MenuPage() {
       <ConfirmDialog
         open={confirmSaveBoard}
         title="Save availability?"
-        description={`This updates portions and on-menu status for ${formatBoardDate(boardDate)}. Remaining counts reset to the new totals.`}
+        description={`This updates on-menu status for ${formatBoardDate(boardDate)}. Inventory-linked meals use stock for Left; other meals use the portions you set.`}
         confirmLabel="Save availability"
         tone="brand"
         busy={saving}

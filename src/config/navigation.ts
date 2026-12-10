@@ -5,6 +5,7 @@ import {
   UtensilsCrossed,
   Percent,
   Package,
+  Boxes,
   Wallet,
   Users,
   Shield,
@@ -72,6 +73,12 @@ export const navSections: NavSection[] = [
         label: 'Menu',
         icon: UtensilsCrossed,
         permission: 'menu.manage',
+      },
+      {
+        to: '/inventory',
+        label: 'Inventory',
+        icon: Boxes,
+        permission: 'inventory.manage',
       },
       {
         to: '/pricing',

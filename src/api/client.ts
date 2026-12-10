@@ -133,8 +133,17 @@ export async function apiGet<T>(
 /** Unauthenticated GET (public share pages). */
 export async function apiGetPublic<T>(
   path: string,
+  query?: Record<string, string | number | undefined | null>,
 ): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
-  return request<T>(path, { method: 'GET', auth: false })
+  const qs = new URLSearchParams()
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined || value === null || value === '') continue
+      qs.set(key, String(value))
+    }
+  }
+  const suffix = qs.size > 0 ? `?${qs}` : ''
+  return request<T>(`${path}${suffix}`, { method: 'GET', auth: false })
 }
 
 export async function apiPost<T>(

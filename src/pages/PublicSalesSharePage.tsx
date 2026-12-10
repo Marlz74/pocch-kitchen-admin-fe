@@ -2,12 +2,18 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import {
+  fetchPublicSalesOrders,
   fetchPublicSalesSummary,
   type PublicSalesChannelRow,
+  type PublicSalesOrder,
   type PublicSalesSummary,
 } from '../api/exportLinks'
+import { emptyPageMeta, type PageMeta } from '../api/pagination'
+import { Pagination } from '../components/patterns/Pagination'
 import { formatNaira } from '../lib/money'
 import pocchIconBg from '../assets/favicon-bg.png'
+
+const ORDERS_PAGE_SIZE = 25
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof ApiError) return error.message
@@ -42,6 +48,10 @@ export function PublicSalesSharePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [summary, setSummary] = useState<PublicSalesSummary | null>(null)
+  const [orders, setOrders] = useState<PublicSalesOrder[]>([])
+  const [ordersMeta, setOrdersMeta] = useState<PageMeta>(emptyPageMeta(ORDERS_PAGE_SIZE))
+  const [ordersPage, setOrdersPage] = useState(1)
+  const [ordersLoading, setOrdersLoading] = useState(false)
 
   useEffect(() => {
     if (!token) {
@@ -53,6 +63,7 @@ export function PublicSalesSharePage() {
     let cancelled = false
     setLoading(true)
     setError(null)
+    setOrdersPage(1)
 
     void fetchPublicSalesSummary(token)
       .then((res) => {
@@ -61,6 +72,7 @@ export function PublicSalesSharePage() {
       .catch((reason) => {
         if (!cancelled) {
           setSummary(null)
+          setOrders([])
           setError(
             errorMessage(reason, 'This export link is invalid or has expired.'),
           )
@@ -74,6 +86,38 @@ export function PublicSalesSharePage() {
       cancelled = true
     }
   }, [token])
+
+  useEffect(() => {
+    if (!token || !summary) return
+
+    let cancelled = false
+    setOrdersLoading(true)
+
+    void fetchPublicSalesOrders(token, {
+      page: ordersPage,
+      perPage: ORDERS_PAGE_SIZE,
+    })
+      .then((result) => {
+        if (cancelled) return
+        setOrders(result.items)
+        setOrdersMeta(result.meta)
+      })
+      .catch((reason) => {
+        if (cancelled) return
+        setOrders([])
+        setError((current) =>
+          current ??
+          errorMessage(reason, 'Could not load orders for this export.'),
+        )
+      })
+      .finally(() => {
+        if (!cancelled) setOrdersLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [token, summary, ordersPage])
 
   const maxChannel = useMemo(() => {
     if (!summary?.by_channel.length) return 0
@@ -115,7 +159,7 @@ export function PublicSalesSharePage() {
             </div>
             <div className="h-56 rounded-2xl bg-surface" />
           </div>
-        ) : error ? (
+        ) : error && !summary ? (
           <section className="rounded-2xl border border-border bg-surface p-8 text-center shadow-md animate-rise">
             <p className="text-sm font-semibold text-ink">Link unavailable</p>
             <p className="mx-auto mt-2 max-w-sm text-sm text-ink-muted">{error}</p>
@@ -214,62 +258,80 @@ export function PublicSalesSharePage() {
                 <h3 className="text-sm font-semibold text-ink">Orders</h3>
                 <p className="mt-0.5 text-xs text-ink-muted">
                   Processed orders with line items
+                  {ordersMeta.total > 0
+                    ? ` · ${ordersMeta.total.toLocaleString('en-NG')} total`
+                    : ''}
                 </p>
               </div>
 
-              {!summary.orders?.length ? (
+              {ordersLoading && orders.length === 0 ? (
+                <p className="rounded-xl bg-canvas px-4 py-8 text-center text-sm text-ink-muted">
+                  Loading orders…
+                </p>
+              ) : orders.length === 0 ? (
                 <p className="rounded-xl bg-canvas px-4 py-8 text-center text-sm text-ink-muted">
                   No orders in this period.
                 </p>
               ) : (
-                <ul className="space-y-4">
-                  {summary.orders.map((order) => (
-                    <li
-                      key={order.id}
-                      className="rounded-xl border border-border bg-canvas/50 px-4 py-3"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-ink">
-                            {order.order_number}
-                          </p>
-                          <p className="mt-0.5 text-xs text-ink-muted">
-                            {order.channel_label}
-                            {order.customer_name
-                              ? ` · ${order.customer_name}`
-                              : ''}
-                            {order.ordered_at
-                              ? ` · ${new Date(order.ordered_at).toLocaleString()}`
-                              : ''}
+                <>
+                  <ul className={`space-y-4 ${ordersLoading ? 'opacity-60' : ''}`}>
+                    {orders.map((order) => (
+                      <li
+                        key={order.id}
+                        className="rounded-xl border border-border bg-canvas/50 px-4 py-3"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-ink">
+                              {order.order_number}
+                            </p>
+                            <p className="mt-0.5 text-xs text-ink-muted">
+                              {order.channel_label}
+                              {order.customer_name
+                                ? ` · ${order.customer_name}`
+                                : ''}
+                              {order.ordered_at
+                                ? ` · ${new Date(order.ordered_at).toLocaleString()}`
+                                : ''}
+                            </p>
+                          </div>
+                          <p className="shrink-0 text-sm font-semibold tabular-nums text-ink">
+                            {formatNaira(order.total_kobo)}
                           </p>
                         </div>
-                        <p className="shrink-0 text-sm font-semibold tabular-nums text-ink">
-                          {formatNaira(order.total_kobo)}
-                        </p>
-                      </div>
-                      {order.items.length > 0 ? (
-                        <ul className="mt-3 space-y-1.5 border-t border-border pt-3">
-                          {order.items.map((item, index) => (
-                            <li
-                              key={`${order.id}-${index}`}
-                              className="flex items-baseline justify-between gap-3 text-sm"
-                            >
-                              <p className="min-w-0 text-ink">
-                                <span className="tabular-nums text-ink-muted">
-                                  {item.quantity}×
-                                </span>{' '}
-                                {item.meal_name}
-                              </p>
-                              <p className="shrink-0 tabular-nums text-ink-muted">
-                                {formatNaira(item.line_total_kobo)}
-                              </p>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
+                        {order.items.length > 0 ? (
+                          <ul className="mt-3 space-y-1.5 border-t border-border pt-3">
+                            {order.items.map((item, index) => (
+                              <li
+                                key={`${order.id}-${index}`}
+                                className="flex items-baseline justify-between gap-3 text-sm"
+                              >
+                                <p className="min-w-0 text-ink">
+                                  <span className="tabular-nums text-ink-muted">
+                                    {item.quantity}×
+                                  </span>{' '}
+                                  {item.meal_name}
+                                </p>
+                                <p className="shrink-0 tabular-nums text-ink-muted">
+                                  {formatNaira(item.line_total_kobo)}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  {ordersMeta.total > ordersMeta.perPage ? (
+                    <Pagination
+                      page={ordersMeta.currentPage}
+                      pageSize={ordersMeta.perPage}
+                      total={ordersMeta.total}
+                      onPageChange={setOrdersPage}
+                      className="mt-4 rounded-xl border border-border"
+                    />
+                  ) : null}
+                </>
               )}
             </section>
 

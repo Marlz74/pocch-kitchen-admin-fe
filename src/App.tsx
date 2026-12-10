@@ -13,6 +13,7 @@ import { ExportLinksPage } from './pages/ExportLinksPage'
 import { FinancePage } from './pages/FinancePage'
 import { NotificationsPage } from './pages/NotificationsPage'
 import { PacksPage } from './pages/PacksPage'
+import { InventoryPage } from './pages/InventoryPage'
 import { PricingPage } from './pages/PricingPage'
 import { PublicSalesSharePage } from './pages/PublicSalesSharePage'
 import { RolesPage } from './pages/RolesPage'
@@ -33,6 +34,7 @@ export default function App() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/orders" element={<OrdersPage />} />
           <Route path="/menu" element={<MenuPage />} />
+          <Route path="/inventory" element={<InventoryPage />} />
           <Route path="/pricing" element={<PricingPage />} />
           <Route path="/packs" element={<PacksPage />} />
           <Route path="/finance" element={<FinancePage />} />

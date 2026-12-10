@@ -173,7 +173,7 @@ export async function fetchPaymentIssues(params?: {
   page?: number
   perPage?: number
 }): Promise<Paginated<PaymentIssue>> {
-  const perPage = params?.perPage ?? 20
+  const perPage = Math.min(Math.max(params?.perPage ?? 10, 1), 50)
   const { data, meta } = await apiGet<PaymentIssue[]>('/finance/payment-issues', {
     kitchen_uuid: params?.kitchen_uuid,
     search: params?.search,

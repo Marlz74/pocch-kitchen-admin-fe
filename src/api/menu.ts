@@ -35,6 +35,11 @@ export type MealAvailability = {
   portions_total: number
   portions_remaining: number
   is_available: boolean
+  inventory_linked?: boolean
+  quantity_per_sale?: number | null
+  stock_remaining?: number | null
+  /** Effective servings left (stock-based when linked, else daily portions). */
+  sellable_remaining?: number
 }
 
 export async function fetchCategories(params: {

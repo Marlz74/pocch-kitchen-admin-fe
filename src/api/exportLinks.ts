@@ -65,6 +65,7 @@ export type PublicSalesSummary = {
   gross_sales_kobo: number
   average_order_kobo: number
   by_channel: PublicSalesChannelRow[]
+  /** @deprecated Orders load from `/public/sales/:token/orders` */
   orders?: PublicSalesOrder[]
   expires_at?: string | null
   generated_at?: string
@@ -101,4 +102,22 @@ export async function fetchPublicSalesSummary(token: string) {
   return apiGetPublic<PublicSalesSummary>(
     `/public/sales/${encodeURIComponent(token)}`,
   )
+}
+
+export async function fetchPublicSalesOrders(
+  token: string,
+  params?: { page?: number; perPage?: number },
+): Promise<Paginated<PublicSalesOrder>> {
+  const perPage = params?.perPage ?? 25
+  const { data, meta } = await apiGetPublic<PublicSalesOrder[]>(
+    `/public/sales/${encodeURIComponent(token)}/orders`,
+    {
+      page: params?.page,
+      per_page: perPage,
+    },
+  )
+  return {
+    items: data ?? [],
+    meta: mapPageMeta(meta, data?.length ?? 0, perPage),
+  }
 }
