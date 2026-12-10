@@ -2,11 +2,12 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, Search } from 'lucide-react'
 import { cn } from '../../lib/cn'
 
 export type SelectOption = {
@@ -23,6 +24,12 @@ export type SelectProps = {
   className?: string
   placeholder?: string
   fullWidth?: boolean
+  /** Show a search field and filter options (or drive parent search via onSearchChange). */
+  searchable?: boolean
+  searchPlaceholder?: string
+  /** When set, search is controlled by the parent (e.g. server-side meal search). */
+  onSearchChange?: (query: string) => void
+  emptyMessage?: string
 }
 
 type MenuPlacement = {
@@ -34,15 +41,17 @@ type MenuPlacement = {
 }
 
 const MENU_MAX = 240
+const MENU_MAX_SEARCHABLE = 320
 const VIEWPORT_GAP = 8
 
-function computePlacement(trigger: HTMLElement): MenuPlacement {
+function computePlacement(trigger: HTMLElement, searchable: boolean): MenuPlacement {
   const rect = trigger.getBoundingClientRect()
+  const menuCap = searchable ? MENU_MAX_SEARCHABLE : MENU_MAX
   const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_GAP
   const spaceAbove = rect.top - VIEWPORT_GAP
-  const openUp = spaceBelow < Math.min(MENU_MAX, 160) && spaceAbove > spaceBelow
+  const openUp = spaceBelow < Math.min(menuCap, 160) && spaceAbove > spaceBelow
   const available = openUp ? spaceAbove : spaceBelow
-  const maxHeight = Math.max(120, Math.min(MENU_MAX, available))
+  const maxHeight = Math.max(160, Math.min(menuCap, available))
 
   return {
     top: openUp ? rect.top - VIEWPORT_GAP : rect.bottom + VIEWPORT_GAP,
@@ -62,17 +71,32 @@ export function Select({
   className,
   placeholder,
   fullWidth,
+  searchable = false,
+  searchPlaceholder = 'Search…',
+  onSearchChange,
+  emptyMessage = 'No matches',
 }: SelectProps) {
   const generatedId = useId()
   const selectId = id ?? generatedId
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
   const [placement, setPlacement] = useState<MenuPlacement | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  const menuRef = useRef<HTMLUListElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
 
   const selected = options.find((option) => option.value === value)
   const display = selected?.label ?? placeholder ?? label
+
+  const filtered = useMemo(() => {
+    if (!searchable || onSearchChange) {
+      return options
+    }
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter((option) => option.label.toLowerCase().includes(q))
+  }, [options, query, searchable, onSearchChange])
 
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) {
@@ -82,7 +106,7 @@ export function Select({
 
     function update() {
       if (!buttonRef.current) return
-      setPlacement(computePlacement(buttonRef.current))
+      setPlacement(computePlacement(buttonRef.current, searchable))
     }
 
     update()
@@ -92,7 +116,18 @@ export function Select({
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
     }
-  }, [open, options.length])
+  }, [open, options.length, searchable])
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('')
+      onSearchChange?.('')
+      return
+    }
+    if (searchable) {
+      searchRef.current?.focus()
+    }
+  }, [open, searchable, onSearchChange])
 
   useEffect(() => {
     if (!open) return
@@ -115,48 +150,82 @@ export function Select({
     }
   }, [open])
 
+  function handleQueryChange(next: string) {
+    setQuery(next)
+    onSearchChange?.(next)
+  }
+
+  const listMaxHeight = placement
+    ? Math.max(96, placement.maxHeight - (searchable ? 56 : 0))
+    : 160
+
   const menu =
     open && placement
       ? createPortal(
-          <ul
+          <div
             ref={menuRef}
-            role="listbox"
-            aria-label={label}
             style={{
               position: 'fixed',
               left: placement.left,
-              width: Math.max(placement.width, 140),
+              width: Math.max(placement.width, 180),
               maxHeight: placement.maxHeight,
               ...(placement.openUp
                 ? { bottom: window.innerHeight - placement.top, top: 'auto' }
                 : { top: placement.top }),
             }}
-            className="z-[90] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface py-1 shadow-lg animate-rise"
+            className="z-[90] flex flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-lg animate-rise"
           >
-            {options.map((option) => {
-              const active = option.value === value
-              return (
-                <li key={option.value} role="option" aria-selected={active}>
-                  <button
-                    type="button"
-                    className={cn(
-                      'flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm transition-colors',
-                      active
-                        ? 'bg-brand-muted text-brand'
-                        : 'text-ink hover:bg-canvas',
-                    )}
-                    onClick={() => {
-                      onChange(option.value)
-                      setOpen(false)
-                    }}
-                  >
-                    <span>{option.label}</span>
-                    {active ? <Check className="size-4" aria-hidden /> : null}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>,
+            {searchable ? (
+              <div className="relative shrink-0 border-b border-border p-2">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-ink-muted"
+                  aria-hidden
+                />
+                <input
+                  ref={searchRef}
+                  value={query}
+                  onChange={(event) => handleQueryChange(event.target.value)}
+                  placeholder={searchPlaceholder}
+                  className="h-9 w-full rounded-lg border border-border bg-canvas pl-10 pr-3 text-sm text-ink outline-none focus:border-brand/40 focus:ring-2 focus:ring-brand/20"
+                  aria-label={`Search ${label.toLowerCase()}`}
+                />
+              </div>
+            ) : null}
+            <ul
+              role="listbox"
+              aria-label={label}
+              style={{ maxHeight: listMaxHeight }}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1"
+            >
+              {filtered.length === 0 ? (
+                <li className="px-3.5 py-2.5 text-sm text-ink-muted">{emptyMessage}</li>
+              ) : (
+                filtered.map((option) => {
+                  const active = option.value === value
+                  return (
+                    <li key={option.value} role="option" aria-selected={active}>
+                      <button
+                        type="button"
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm transition-colors',
+                          active
+                            ? 'bg-brand-muted text-brand'
+                            : 'text-ink hover:bg-canvas',
+                        )}
+                        onClick={() => {
+                          onChange(option.value)
+                          setOpen(false)
+                        }}
+                      >
+                        <span className="truncate">{option.label}</span>
+                        {active ? <Check className="size-4 shrink-0" aria-hidden /> : null}
+                      </button>
+                    </li>
+                  )
+                })
+              )}
+            </ul>
+          </div>,
           document.body,
         )
       : null

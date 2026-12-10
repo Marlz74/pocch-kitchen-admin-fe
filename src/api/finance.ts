@@ -160,6 +160,11 @@ export type PaymentIssue = {
   payment: OrderPayment
   order: Order | null
   pack_name?: string | null
+  staff_name?: string | null
+  employee_number?: string | null
+  declared_at?: string | null
+  status?: string | null
+  status_label?: string | null
 }
 
 export async function fetchPaymentIssues(params?: {

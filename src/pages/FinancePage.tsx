@@ -13,6 +13,7 @@ import { verifyOrderPayment } from '../api/orders'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable } from '../components/patterns/DataTable'
+import { Drawer } from '../components/patterns/Drawer'
 import { EmptyState } from '../components/patterns/EmptyState'
 import { PageHeader } from '../components/patterns/PageHeader'
 import { PageLoading } from '../components/patterns/PageLoading'
@@ -23,6 +24,13 @@ import { Badge, Button, DateRangeFilter, Input, type DateRangeValue } from '../c
 import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
 import { formatNaira } from '../lib/money'
+
+function formatIssueTime(value: string | null | undefined) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString()
+}
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof ApiError) return error.message
@@ -83,6 +91,7 @@ export function FinancePage() {
   const [debouncedIssuesQuery, setDebouncedIssuesQuery] = useState('')
   const [issuesLoading, setIssuesLoading] = useState(true)
   const [verifyBusyRef, setVerifyBusyRef] = useState<string | null>(null)
+  const [detailIssue, setDetailIssue] = useState<PaymentIssue | null>(null)
   const [confirmIssue, setConfirmIssue] = useState<PaymentIssue | null>(null)
 
   useEffect(() => {
@@ -153,10 +162,11 @@ export function FinancePage() {
     try {
       const result = await verifyOrderPayment(reference)
       setConfirmIssue(null)
+      setDetailIssue(null)
       toast.success(
         result.payment.status === 'success'
           ? issue.issue === 'pack_transfer_awaiting'
-            ? 'Pack payment confirmed'
+            ? 'Pack payment confirmed · staff notified'
             : 'Payment confirmed'
           : `Payment status: ${result.payment.status ?? 'unknown'}`,
       )
@@ -269,50 +279,34 @@ export function FinancePage() {
             ) : (
               <ul className="mt-4 divide-y divide-border overflow-hidden rounded-xl border border-border">
                 {paymentIssues.map((issue) => (
-                  <li
-                    key={issue.payment.id}
-                    className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-semibold text-ink">
-                          {issue.order?.order_number ??
-                            issue.pack_name ??
-                            'Payment'}
+                  <li key={issue.payment.id}>
+                    <button
+                      type="button"
+                      className="flex w-full cursor-pointer flex-col gap-2 px-4 py-3 text-left transition hover:bg-canvas/70 sm:flex-row sm:items-center sm:justify-between"
+                      onClick={() => setDetailIssue(issue)}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold text-ink">
+                            {issue.order?.order_number ??
+                              issue.pack_name ??
+                              'Payment'}
+                          </p>
+                          <Badge tone="warn">{issue.issue_label}</Badge>
+                        </div>
+                        <p className="mt-1 text-sm text-ink-muted">
+                          {formatNaira(issue.payment.amount_kobo)}
+                          {issue.staff_name ? ` · ${issue.staff_name}` : ''}
+                          {issue.employee_number
+                            ? ` · ID ${issue.employee_number}`
+                            : ''}
+                          {` · ${issue.payment.reference}`}
                         </p>
-                        <Badge tone="warn">{issue.issue_label}</Badge>
                       </div>
-                      <p className="mt-1 text-sm text-ink-muted">
-                        {formatNaira(issue.payment.amount_kobo)}
-                        {issue.payment.gateway ? ` · ${issue.payment.gateway}` : ''}
-                        {` · ${issue.payment.reference}`}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap gap-2">
-                      {issue.order?.id ? (
-                        <Link
-                          to={`/orders?focus=${issue.order.id}`}
-                          className="inline-flex h-9 items-center rounded-xl border border-border bg-canvas px-3 text-sm font-semibold text-ink hover:bg-surface"
-                        >
-                          Open order
-                        </Link>
-                      ) : null}
-                      {canVerifyPayment ? (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          className="h-9 rounded-xl px-3 text-xs"
-                          disabled={verifyBusyRef === issue.payment.reference}
-                          onClick={() => setConfirmIssue(issue)}
-                        >
-                          {verifyBusyRef === issue.payment.reference
-                            ? 'Confirming…'
-                            : issue.issue === 'pack_transfer_awaiting'
-                              ? 'Confirm payment'
-                              : 'Verify'}
-                        </Button>
-                      ) : null}
-                    </div>
+                      <span className="text-xs font-semibold text-brand sm:shrink-0">
+                        View details
+                      </span>
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -446,6 +440,102 @@ export function FinancePage() {
         </>
       )}
 
+      <Drawer
+        open={Boolean(detailIssue)}
+        title={
+          detailIssue?.pack_name ??
+          detailIssue?.order?.order_number ??
+          'Payment issue'
+        }
+        description={detailIssue?.issue_label}
+        onClose={() => {
+          if (!verifyBusyRef) setDetailIssue(null)
+        }}
+      >
+        {detailIssue ? (
+          <div className="space-y-5">
+            <dl className="space-y-3 rounded-xl border border-border bg-canvas/50 px-4 py-3 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-muted">Name</dt>
+                <dd className="font-medium text-ink text-right">
+                  {detailIssue.staff_name ??
+                    detailIssue.order?.customer_name ??
+                    '—'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-muted">Staff ID</dt>
+                <dd className="font-medium tabular-nums text-ink">
+                  {detailIssue.employee_number ?? '—'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-muted">Amount</dt>
+                <dd className="font-semibold tabular-nums text-ink">
+                  {formatNaira(detailIssue.payment.amount_kobo)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-muted">Time</dt>
+                <dd className="font-medium text-ink text-right">
+                  {formatIssueTime(
+                    detailIssue.declared_at ??
+                      detailIssue.payment.updated_at ??
+                      detailIssue.payment.created_at,
+                  )}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-muted">Status</dt>
+                <dd className="font-medium text-ink text-right">
+                  {detailIssue.status_label ?? detailIssue.issue_label}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-muted">Reference</dt>
+                <dd className="break-all font-medium text-ink text-right">
+                  {detailIssue.payment.reference}
+                </dd>
+              </div>
+              {detailIssue.payment.gateway ? (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink-muted">Gateway</dt>
+                  <dd className="font-medium text-ink">
+                    {detailIssue.payment.gateway}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+
+            <div className="flex flex-col gap-2">
+              {canVerifyPayment ? (
+                <Button
+                  type="button"
+                  className="h-11 w-full rounded-full"
+                  disabled={verifyBusyRef === detailIssue.payment.reference}
+                  onClick={() => setConfirmIssue(detailIssue)}
+                >
+                  {verifyBusyRef === detailIssue.payment.reference
+                    ? 'Confirming…'
+                    : detailIssue.issue === 'pack_transfer_awaiting'
+                      ? 'Confirm payment'
+                      : 'Verify payment'}
+                </Button>
+              ) : null}
+              {detailIssue.order?.id ? (
+                <Link
+                  to={`/orders?focus=${detailIssue.order.id}`}
+                  className="inline-flex h-11 items-center justify-center rounded-full border border-border bg-surface text-sm font-semibold text-ink"
+                  onClick={() => setDetailIssue(null)}
+                >
+                  Open order
+                </Link>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </Drawer>
+
       <ConfirmDialog
         open={Boolean(confirmIssue)}
         title="Confirm this payment?"
@@ -457,8 +547,15 @@ export function FinancePage() {
                 {confirmIssue.order?.order_number ??
                   confirmIssue.pack_name ??
                   confirmIssue.payment.reference}
-              </strong>{' '}
-              is in the kitchen account.
+              </strong>
+              {confirmIssue.staff_name
+                ? ` (${confirmIssue.staff_name}${
+                    confirmIssue.employee_number
+                      ? ` · ID ${confirmIssue.employee_number}`
+                      : ''
+                  })`
+                : ''}{' '}
+              is in the kitchen account. Staff will be notified when confirmed.
             </>
           ) : null
         }

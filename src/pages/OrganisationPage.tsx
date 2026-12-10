@@ -296,6 +296,12 @@ export function OrganisationPage() {
           <Button
             type="button"
             className="h-10 shrink-0 whitespace-nowrap rounded-full px-4"
+            disabled={kitchens.length > 0}
+            title={
+              kitchens.length > 0
+                ? 'Only one kitchen is allowed for now'
+                : undefined
+            }
             onClick={openCreate}
           >
             <Plus className="size-4 shrink-0" aria-hidden />

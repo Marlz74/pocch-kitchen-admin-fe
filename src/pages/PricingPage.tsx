@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { cn } from '../lib/cn'
 import { ApiError } from '../api/client'
 import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
-import { fetchCategories, fetchMeals, type Meal, type MenuCategory } from '../api/menu'
+import { fetchMeals, type Meal } from '../api/menu'
 import {
   createDiscountRule,
   deleteDiscountRule,
@@ -16,7 +16,13 @@ import {
   type DiscountScopeType,
   type DiscountType,
 } from '../api/pricing'
-import { formatNaira, nairaToKobo, parseNairaInput } from '../lib/money'
+import {
+  formatNaira,
+  formatNairaInput,
+  koboToNairaInput,
+  nairaToKobo,
+  parseNairaInput,
+} from '../lib/money'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
@@ -32,11 +38,7 @@ import { Badge, Button, Input, Select } from '../components/ui'
 const PAGE_SIZE = 12
 
 const SCOPE_OPTIONS: Array<{ value: DiscountScopeType | 'all'; label: string }> = [
-  { value: 'all', label: 'All scopes' },
-  { value: 'global', label: 'Global' },
-  { value: 'kitchen', label: 'Kitchen' },
-  { value: 'category', label: 'Category' },
-  { value: 'kitchen_category', label: 'Kitchen + category' },
+  { value: 'all', label: 'All' },
   { value: 'meal', label: 'Meal' },
 ]
 
@@ -89,13 +91,13 @@ type RuleForm = {
 }
 
 const emptyRuleForm = (): RuleForm => ({
-  scope_type: 'global',
+  scope_type: 'meal',
   kitchen_uuid: '',
   category_uuid: '',
   meal_uuid: '',
   discount_type: 'flat',
   discount_percent: '20',
-  discount_flat_naira: '1000',
+  discount_flat_naira: formatNairaInput('1000'),
   effective_from: toLocalInput(new Date().toISOString()),
   effective_to: '',
   is_active: true,
@@ -109,9 +111,7 @@ function ruleToForm(rule: DiscountRule): RuleForm {
     meal_uuid: rule.meal_id ?? '',
     discount_type: rule.discount_type ?? 'percent',
     discount_percent: String(rule.discount_percent),
-    discount_flat_naira: String(
-      Math.round((rule.discount_flat_kobo ?? 100000) / 100),
-    ),
+    discount_flat_naira: koboToNairaInput(rule.discount_flat_kobo ?? 100000),
     effective_from: toLocalInput(rule.effective_from),
     effective_to: toLocalInput(rule.effective_to),
     is_active: rule.is_active,
@@ -132,8 +132,10 @@ export function PricingPage() {
   const [page, setPage] = useState(1)
   const [scopeFilter, setScopeFilter] = useState('all')
   const [kitchens, setKitchens] = useState<Kitchen[]>([])
-  const [categories, setCategories] = useState<MenuCategory[]>([])
   const [meals, setMeals] = useState<Meal[]>([])
+  const [mealSearch, setMealSearch] = useState('')
+  const [debouncedMealSearch, setDebouncedMealSearch] = useState('')
+  const [selectedMeal, setSelectedMeal] = useState<Meal | null>(null)
   const [limit, setLimit] = useState(1)
   const [limitDraft, setLimitDraft] = useState(1)
   const [savingSettings, setSavingSettings] = useState(false)
@@ -186,41 +188,43 @@ export function PricingPage() {
   }, [page, scopeFilter])
 
   useEffect(() => {
-    const kitchenUuid = form.kitchen_uuid || kitchens[0]?.id
-    if (!kitchenUuid) {
-      setCategories([])
-      return
-    }
-    if (
-      form.scope_type === 'category' ||
-      form.scope_type === 'kitchen_category' ||
-      form.scope_type === 'meal'
-    ) {
-      void fetchCategories({
-        kitchen_uuid: kitchenUuid,
-        active_only: true,
-        perPage: 100,
-      })
-        .then((result) => setCategories(result.items))
-        .catch(() => setCategories([]))
-    }
-  }, [form.scope_type, form.kitchen_uuid, kitchens])
+    const id = window.setTimeout(() => setDebouncedMealSearch(mealSearch.trim()), 250)
+    return () => window.clearTimeout(id)
+  }, [mealSearch])
 
   useEffect(() => {
-    if (form.scope_type !== 'meal') {
+    if (!drawerOpen || editingRule || form.scope_type !== 'meal') {
+      return
+    }
+    const kitchenUuid = form.kitchen_uuid || kitchens[0]?.id
+    if (!kitchenUuid) {
       setMeals([])
       return
     }
-    const kitchenUuid = form.kitchen_uuid || kitchens[0]?.id
+    let cancelled = false
     void fetchMeals({
       kitchen_uuid: kitchenUuid,
-      category_uuid: form.category_uuid || undefined,
+      search: debouncedMealSearch || undefined,
       active_only: true,
-      perPage: 100,
+      perPage: 40,
     })
-      .then((result) => setMeals(result.items))
-      .catch(() => setMeals([]))
-  }, [form.scope_type, form.kitchen_uuid, form.category_uuid, kitchens])
+      .then((result) => {
+        if (!cancelled) setMeals(result.items)
+      })
+      .catch(() => {
+        if (!cancelled) setMeals([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [
+    drawerOpen,
+    editingRule,
+    form.scope_type,
+    form.kitchen_uuid,
+    kitchens,
+    debouncedMealSearch,
+  ])
 
   function bumpLimit(delta: number) {
     setLimitDraft((current) => Math.min(10, Math.max(1, current + delta)))
@@ -250,12 +254,26 @@ export function PricingPage() {
 
   function openCreate() {
     setEditingRule(null)
+    setSelectedMeal(null)
+    setMealSearch('')
+    setDebouncedMealSearch('')
     setForm({
       ...emptyRuleForm(),
       kitchen_uuid: kitchens[0]?.id ?? '',
     })
     setDrawerOpen(true)
   }
+
+  const mealOptions = useMemo(() => {
+    const byId = new Map(meals.map((meal) => [meal.id, meal]))
+    if (selectedMeal && !byId.has(selectedMeal.id)) {
+      byId.set(selectedMeal.id, selectedMeal)
+    }
+    return Array.from(byId.values()).map((meal) => ({
+      value: meal.id,
+      label: meal.name,
+    }))
+  }, [meals, selectedMeal])
 
   function openEdit(rule: DiscountRule) {
     setEditingRule(rule)
@@ -290,21 +308,7 @@ export function PricingPage() {
 
     if (editingRule) return true
 
-    const needsKitchen =
-      form.scope_type === 'kitchen' || form.scope_type === 'kitchen_category'
-    const needsCategory =
-      form.scope_type === 'category' || form.scope_type === 'kitchen_category'
-    const needsMeal = form.scope_type === 'meal'
-
-    if (needsKitchen && !form.kitchen_uuid) {
-      toast.error('Pick a kitchen')
-      return false
-    }
-    if (needsCategory && !form.category_uuid) {
-      toast.error('Pick a category')
-      return false
-    }
-    if (needsMeal && !form.meal_uuid) {
+    if (!form.meal_uuid) {
       toast.error('Pick a meal')
       return false
     }
@@ -322,9 +326,6 @@ export function PricingPage() {
       return
     }
 
-    const needsKitchen =
-      form.scope_type === 'kitchen' || form.scope_type === 'kitchen_category'
-    const needsMeal = form.scope_type === 'meal'
     const discountPayload =
       form.discount_type === 'flat'
         ? {
@@ -351,14 +352,8 @@ export function PricingPage() {
         toast.success('Discount rule updated')
       } else {
         await createDiscountRule({
-          scope_type: form.scope_type,
-          kitchen_uuid: needsKitchen ? form.kitchen_uuid : undefined,
-          category_uuid:
-            form.scope_type === 'category' ||
-            form.scope_type === 'kitchen_category'
-              ? form.category_uuid
-              : undefined,
-          meal_uuid: needsMeal ? form.meal_uuid : undefined,
+          scope_type: 'meal',
+          meal_uuid: form.meal_uuid,
           ...discountPayload,
           effective_from: fromLocalInput(form.effective_from),
           effective_to: form.effective_to
@@ -443,7 +438,7 @@ export function PricingPage() {
           <div>
             <p className="font-medium text-ink">{formatRuleDiscount(rule)}</p>
             <p className="text-xs text-ink-muted capitalize">
-              {rule.discount_type === 'flat' ? 'Flat / order' : 'Percent'}
+              {rule.discount_type === 'flat' ? 'Flat / meal unit' : 'Percent / meal unit'}
             </p>
           </div>
         ),
@@ -507,20 +502,11 @@ export function PricingPage() {
     [],
   )
 
-  const needsKitchen =
-    form.scope_type === 'kitchen' ||
-    form.scope_type === 'kitchen_category' ||
-    form.scope_type === 'meal'
-  const needsCategory =
-    form.scope_type === 'category' ||
-    form.scope_type === 'kitchen_category' ||
-    form.scope_type === 'meal'
-
   return (
     <div className="space-y-6 animate-fade">
       <PageHeader
         title="Pricing"
-        description="Staff subsidy rules and daily entitlement. Flat ₦1,000 off per order is the default; percent rules remain available. Most specific scope wins at checkout."
+        description="Staff discount for meal. Daily limit is how many meal units each staff member can discount per day."
         actions={
           <Button
             type="button"
@@ -528,7 +514,7 @@ export function PricingPage() {
             onClick={openCreate}
           >
             <Plus className="size-4" aria-hidden />
-            New rule
+            New discount
           </Button>
         }
       />
@@ -538,8 +524,8 @@ export function PricingPage() {
           <div className="min-w-0 max-w-xl">
             <h2 className="text-sm font-semibold text-ink">Daily discount</h2>
             <p className="mt-1 text-sm leading-relaxed text-ink-muted">
-              Staff-discounted orders allowed per person each site-local day.
-              Further orders that day use base price.
+              Discounted meal units allowed per staff member each day.
+              Extra units of the discount meal (and all other meals) stays at full price.
             </p>
           </div>
 
@@ -611,14 +597,14 @@ export function PricingPage() {
       ) : rules.length === 0 ? (
         <EmptyState
           title="No discount rules"
-          description="Create a global staff discount to get started. Kitchen and meal rules override it when more specific."
+          description="Create a meal discount to get started. Pick the subsidised meal and the flat or percent amount off each discounted unit."
           action={
             <Button
               type="button"
               className="h-10 rounded-full px-4"
               onClick={openCreate}
             >
-              New rule
+              New discount
             </Button>
           }
         />
@@ -640,11 +626,11 @@ export function PricingPage() {
 
       <Drawer
         open={drawerOpen}
-        title={editingRule ? 'Edit discount rule' : 'New discount rule'}
+        title={editingRule ? 'Edit discount' : 'New discount'}
         description={
           editingRule
-            ? 'Scope stays fixed. Update discount, end date, or status.'
-            : 'Resolution order: meal → kitchen+category → category → kitchen → global.'
+            ? 'Meal stays fixed. Update discount, end date, or status.'
+            : 'Pick the meal staff can discount. Flat or percent applies per discounted unit.'
         }
         onClose={closeDrawer}
       >
@@ -652,12 +638,9 @@ export function PricingPage() {
           {editingRule ? (
             <div className="rounded-xl border border-border bg-canvas/60 px-3.5 py-3">
               <p className="text-xs font-medium uppercase tracking-wide text-ink-muted">
-                Scope
+                Meal
               </p>
               <p className="mt-1 text-sm font-semibold capitalize text-ink">
-                {editingRule.scope_type.replaceAll('_', ' ')}
-              </p>
-              <p className="mt-0.5 text-sm text-ink-muted">
                 {scopeLabel(editingRule)}
               </p>
               <p className="mt-2 text-xs text-ink-muted">
@@ -667,76 +650,55 @@ export function PricingPage() {
           ) : (
             <>
               <Select
-                label="Scope"
-                value={form.scope_type}
-                options={SCOPE_OPTIONS.filter((o) => o.value !== 'all')}
-                onChange={(value) =>
+                label="Kitchen"
+                value={form.kitchen_uuid}
+                options={kitchens.map((kitchen) => ({
+                  value: kitchen.id,
+                  label: kitchen.name,
+                }))}
+                onChange={(value) => {
+                  setSelectedMeal(null)
+                  setMealSearch('')
+                  setDebouncedMealSearch('')
                   setForm((current) => ({
                     ...current,
-                    scope_type: value as DiscountScopeType,
+                    scope_type: 'meal',
+                    kitchen_uuid: value,
+                    category_uuid: '',
+                    meal_uuid: '',
                   }))
-                }
+                }}
                 fullWidth
               />
-              {needsKitchen ? (
-                <Select
-                  label="Kitchen"
-                  value={form.kitchen_uuid}
-                  options={kitchens.map((kitchen) => ({
-                    value: kitchen.id,
-                    label: kitchen.name,
-                  }))}
-                  onChange={(value) =>
-                    setForm((current) => ({
-                      ...current,
-                      kitchen_uuid: value,
-                      category_uuid: '',
-                      meal_uuid: '',
-                    }))
-                  }
-                  fullWidth
-                />
-              ) : null}
-              {needsCategory ? (
-                <Select
-                  label="Category"
-                  value={form.category_uuid}
-                  options={categories.map((category) => ({
-                    value: category.id,
-                    label: category.name,
-                  }))}
-                  onChange={(value) =>
-                    setForm((current) => ({
-                      ...current,
-                      category_uuid: value,
-                      meal_uuid: '',
-                    }))
-                  }
-                  fullWidth
-                />
-              ) : null}
-              {form.scope_type === 'meal' ? (
-                <Select
-                  label="Meal"
-                  value={form.meal_uuid}
-                  options={meals.map((meal) => ({
-                    value: meal.id,
-                    label: meal.name,
-                  }))}
-                  onChange={(value) =>
-                    setForm((current) => ({ ...current, meal_uuid: value }))
-                  }
-                  fullWidth
-                />
-              ) : null}
+              <Select
+                label="Discount meal"
+                value={form.meal_uuid}
+                options={mealOptions}
+                searchable
+                searchPlaceholder="Search meals…"
+                emptyMessage="No meals match"
+                onSearchChange={setMealSearch}
+                onChange={(value) => {
+                  const meal =
+                    meals.find((item) => item.id === value) ??
+                    (selectedMeal?.id === value ? selectedMeal : null)
+                  setSelectedMeal(meal)
+                  setForm((current) => ({
+                    ...current,
+                    scope_type: 'meal',
+                    meal_uuid: value,
+                  }))
+                }}
+                fullWidth
+              />
             </>
           )}
           <Select
             label="Discount type"
             value={form.discount_type}
             options={[
-              { value: 'flat', label: 'Flat amount (per order)' },
-              { value: 'percent', label: 'Percent' },
+              { value: 'flat', label: 'Flat amount (per meal unit)' },
+              { value: 'percent', label: 'Percent (per meal unit)' },
             ]}
             onChange={(value) =>
               setForm((current) => ({
@@ -747,17 +709,17 @@ export function PricingPage() {
             fullWidth
           />
           {form.discount_type === 'flat' ? (
-            <FormField label="Flat subsidy (₦)" htmlFor="discount-flat" required>
+            <FormField label="Flat off each unit (₦)" htmlFor="discount-flat" required>
               <Input
                 id="discount-flat"
-                type="number"
-                min={1}
-                step={1}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
                 value={form.discount_flat_naira}
                 onChange={(event) =>
                   setForm((current) => ({
                     ...current,
-                    discount_flat_naira: event.target.value,
+                    discount_flat_naira: formatNairaInput(event.target.value),
                   }))
                 }
               />
@@ -831,7 +793,7 @@ export function PricingPage() {
             disabled={saving}
             onClick={requestSaveRule}
           >
-            {editingRule ? 'Save changes' : 'Create rule'}
+            {editingRule ? 'Save changes' : 'Create discount'}
           </Button>
         </div>
       </Drawer>
@@ -839,22 +801,19 @@ export function PricingPage() {
       <ConfirmDialog
         open={saveConfirmOpen}
         title={
-          editingRule ? 'Save changes to this rule?' : 'Create this discount rule?'
+          editingRule ? 'Save changes to this discount?' : 'Create this discount?'
         }
         description={
           <>
-            <span className="capitalize">
-              {form.scope_type.replaceAll('_', ' ')}
-            </span>
+            Meal discount
             {' · '}
             {form.discount_type === 'flat'
-              ? `₦${form.discount_flat_naira || '0'} flat / order`
-              : `${form.discount_percent}% staff discount`}
-            {form.effective_to ? ' with an end date' : ' with no end date'}. Most
-            specific active rules win at checkout.
+              ? `₦${form.discount_flat_naira || '0'} off each discounted unit`
+              : `${form.discount_percent}% off each discounted unit`}
+            {form.effective_to ? ' with an end date' : ' with no end date'}.
           </>
         }
-        confirmLabel={editingRule ? 'Save changes' : 'Create rule'}
+        confirmLabel={editingRule ? 'Save changes' : 'Create discount'}
         cancelLabel="Back"
         busy={saving}
         onCancel={() => {
@@ -867,10 +826,10 @@ export function PricingPage() {
         open={Boolean(toggleConfirm)}
         title={
           toggleConfirm?.is_active
-            ? 'Deactivate this rule?'
-            : 'Activate this rule?'
+            ? 'Deactivate this discount?'
+            : 'Activate this discount?'
         }
-        description="Checkout uses the most specific active rule in effect for each meal."
+        description="Checkout uses active meal discounts for staff entitlement."
         confirmLabel={toggleConfirm?.is_active ? 'Deactivate' : 'Activate'}
         tone={toggleConfirm?.is_active ? 'danger' : 'brand'}
         busy={saving}
@@ -882,9 +841,9 @@ export function PricingPage() {
 
       <ConfirmDialog
         open={Boolean(deleteConfirm)}
-        title="Delete this discount rule?"
-        description="This permanently removes the rule. Past orders keep their recorded prices."
-        confirmLabel="Delete rule"
+        title="Delete this discount?"
+        description="This permanently removes the discount. Past orders keep their recorded prices."
+        confirmLabel="Delete discount"
         tone="danger"
         busy={saving}
         onCancel={() => {
