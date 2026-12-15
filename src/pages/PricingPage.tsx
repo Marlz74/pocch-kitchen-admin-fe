@@ -548,7 +548,7 @@ export function PricingPage() {
                   {limitDraft}
                 </p>
                 <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-ink-muted">
-                  / day
+                  / unit meal
                 </p>
               </div>
               <button
@@ -576,7 +576,7 @@ export function PricingPage() {
         </div>
         {limitDraft !== limit ? (
           <p className="mt-3 text-xs text-ink-muted">
-            Unsaved change — currently live limit is {limit} / day.
+            Unsaved change — currently live limit is {limit} / unit meal.
           </p>
         ) : null}
       </section>
