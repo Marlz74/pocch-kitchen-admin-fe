@@ -15,6 +15,7 @@ import {
 } from '../api/packs'
 import { lookupStaff, type StaffHit } from '../api/orders'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
+import { usePaginatedQuery } from '../hooks/usePaginatedQuery'
 import { useMe } from '../context/Me'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
@@ -62,12 +63,25 @@ export function PacksPage() {
   const { hasPermission } = useMe()
   const canGrant = hasPermission('wallet.grant')
 
-  const [loading, setLoading] = useState(true)
-  const [packs, setPacks] = useState<StaffPack[]>([])
-  const [packMeta, setPackMeta] = useState<PageMeta>(emptyPageMeta(PAGE_SIZE))
-  const [packPage, setPackPage] = useState(1)
   const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const {
+    rows: packs,
+    setRows: setPacks,
+    meta: packMeta,
+    loading,
+    reload: loadPacks,
+    setPage: setPackPage,
+  } = usePaginatedQuery<StaffPack, null>({
+    params: null,
+    search: query,
+    perPage: PAGE_SIZE,
+    fetchPage: ({ search, page, perPage, signal }) =>
+      fetchPacks({ search: search || undefined, page, perPage, signal }),
+    onError: (error) =>
+      toast.error('Could not load packs', {
+        description: errorMessage(error, 'Try again.'),
+      }),
+  })
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [editing, setEditing] = useState<StaffPack | null>(null)
@@ -91,39 +105,6 @@ export function PacksPage() {
   const [staffQuery, setStaffQuery] = useState('')
   const [staffHits, setStaffHits] = useState<StaffHit[]>([])
   const [selectedStaff, setSelectedStaff] = useState<StaffHit | null>(null)
-
-  useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
-    return () => window.clearTimeout(id)
-  }, [query])
-
-  useEffect(() => {
-    setPackPage(1)
-  }, [debouncedQuery])
-
-  async function loadPacks() {
-    setLoading(true)
-    try {
-      const result = await fetchPacks({
-        search: debouncedQuery || undefined,
-        page: packPage,
-        perPage: PAGE_SIZE,
-      })
-      setPacks(result.items)
-      setPackMeta(result.meta)
-    } catch (error) {
-      toast.error('Could not load packs', {
-        description: errorMessage(error, 'Try again.'),
-      })
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void loadPacks()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [packPage, debouncedQuery])
 
   useEffect(() => {
     if (!grantOpen || staffQuery.trim().length < 2) {
@@ -230,7 +211,7 @@ export function PacksPage() {
         toast.success('Pack created')
       }
       setDrawerOpen(false)
-      await loadPacks()
+      loadPacks()
     } catch (error) {
       toast.error(editing ? 'Could not update pack' : 'Could not create pack', {
         description: errorMessage(error, 'Try again.'),
@@ -248,7 +229,7 @@ export function PacksPage() {
       setDeleteConfirm(null)
       setDetailPack(null)
       toast.success('Pack deleted')
-      await loadPacks()
+      loadPacks()
     } catch (error) {
       toast.error('Could not delete pack', {
         description: errorMessage(error, 'Try again.'),

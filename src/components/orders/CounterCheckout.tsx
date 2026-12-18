@@ -4,7 +4,7 @@ import { Minus, Plus, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   fetchAvailability,
-  fetchCategories,
+  fetchAllCategories,
   type MealAvailability,
   type MenuCategory,
 } from '../../api/menu'
@@ -91,12 +91,11 @@ export function CounterCheckout({
 
   async function loadCategories() {
     try {
-      const result = await fetchCategories({
+      const result = await fetchAllCategories({
         kitchen_uuid: kitchenUuid,
         active_only: true,
-        perPage: 100,
       })
-      setCategories(result.items)
+      setCategories(result)
     } catch {
       setCategories([])
     }
@@ -172,12 +171,21 @@ export function CounterCheckout({
       setCustomerHits([])
       return
     }
+    // A newer search cancels the one still on its way.
+    const controller = new AbortController()
     const id = window.setTimeout(() => {
-      void lookupCustomers({ kitchen_uuid: kitchenUuid, q })
-        .then(setCustomerHits)
-        .catch(() => setCustomerHits([]))
+      void lookupCustomers({ kitchen_uuid: kitchenUuid, q, signal: controller.signal })
+        .then((hits) => {
+          if (!controller.signal.aborted) setCustomerHits(hits)
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setCustomerHits([])
+        })
     }, 280)
-    return () => window.clearTimeout(id)
+    return () => {
+      window.clearTimeout(id)
+      controller.abort()
+    }
   }, [customerPhone, kitchenUuid, buyerType])
 
   useEffect(() => {
@@ -190,12 +198,20 @@ export function CounterCheckout({
       setStaffHits([])
       return
     }
+    const controller = new AbortController()
     const id = window.setTimeout(() => {
-      void lookupStaff({ q })
-        .then(setStaffHits)
-        .catch(() => setStaffHits([]))
+      void lookupStaff({ q, signal: controller.signal })
+        .then((hits) => {
+          if (!controller.signal.aborted) setStaffHits(hits)
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setStaffHits([])
+        })
     }, 280)
-    return () => window.clearTimeout(id)
+    return () => {
+      window.clearTimeout(id)
+      controller.abort()
+    }
   }, [staffQuery, buyerType, selectedStaff])
 
   const cartLines = useMemo(() => Object.values(cart), [cart])

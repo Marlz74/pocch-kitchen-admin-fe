@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Copy, Link2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -7,8 +7,6 @@ import {
   revokeExportLink,
   type SalesExportLink,
 } from '../api/exportLinks'
-import { fetchKitchens, type Kitchen } from '../api/organisation'
-import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { EmptyState } from '../components/patterns/EmptyState'
 import { PageHeader } from '../components/patterns/PageHeader'
 import { PageLoading } from '../components/patterns/PageLoading'
@@ -20,6 +18,8 @@ import {
   Select,
   type DateRangeValue,
 } from '../components/ui'
+import { useWorkspaceScope } from '../context/WorkspaceScope'
+import { usePaginatedQuery } from '../hooks/usePaginatedQuery'
 import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 20
@@ -59,12 +59,10 @@ function formatPeriod(row: SalesExportLink) {
 }
 
 export function ExportLinksPage() {
-  const [loading, setLoading] = useState(true)
-  const [rows, setRows] = useState<SalesExportLink[]>([])
-  const [meta, setMeta] = useState<PageMeta>(emptyPageMeta(PAGE_SIZE))
-  const [page, setPage] = useState(1)
-  const [kitchens, setKitchens] = useState<Kitchen[]>([])
-  const [kitchenId, setKitchenId] = useState('')
+  const { kitchens } = useWorkspaceScope()
+  const [pickedKitchenId, setKitchenId] = useState('')
+  // With only one kitchen there is nothing to pick.
+  const kitchenId = pickedKitchenId || (kitchens.length === 1 ? kitchens[0].id : '')
   const [dateRange, setDateRange] = useState<DateRangeValue>({ preset: 'today' })
   const [creating, setCreating] = useState(false)
   const [lastUrl, setLastUrl] = useState<string | null>(null)
@@ -82,36 +80,21 @@ export function ExportLinksPage() {
     [kitchens],
   )
 
-  async function load() {
-    setLoading(true)
-    try {
-      const result = await fetchExportLinks({ page, perPage: PAGE_SIZE })
-      setRows(result.items)
-      setMeta(result.meta)
-    } catch (error) {
+  const {
+    rows,
+    meta,
+    loading,
+    reload: load,
+    setPage,
+  } = usePaginatedQuery<SalesExportLink, null>({
+    params: null,
+    perPage: PAGE_SIZE,
+    fetchPage: ({ page, perPage, signal }) => fetchExportLinks({ page, perPage, signal }),
+    onError: (error) =>
       toast.error('Could not load export links', {
         description: errorMessage(error, 'Try again.'),
-      })
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void fetchKitchens({ perPage: 100, active: true })
-      .then((res) => {
-        setKitchens(res.items)
-        if (res.items.length === 1) {
-          setKitchenId(res.items[0].id)
-        }
-      })
-      .catch(() => setKitchens([]))
-  }, [])
-
-  useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page])
+      }),
+  })
 
   async function onCreate() {
     if (!kitchenId) {
@@ -134,7 +117,7 @@ export function ExportLinksPage() {
         toast.success('Link created')
       }
       setPage(1)
-      await load()
+      load()
     } catch (error) {
       toast.error('Could not create link', {
         description: errorMessage(error, 'Try again.'),
@@ -157,7 +140,7 @@ export function ExportLinksPage() {
     try {
       await revokeExportLink(id)
       toast.success('Link revoked')
-      await load()
+      load()
     } catch (error) {
       toast.error('Could not revoke link', {
         description: errorMessage(error, 'Try again.'),

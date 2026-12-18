@@ -47,16 +47,21 @@ export async function fetchStockItems(params: {
   low_stock_only?: boolean
   page?: number
   perPage?: number
+  signal?: AbortSignal
 }): Promise<Paginated<StockItem>> {
   const perPage = params.perPage ?? 20
-  const { data, meta } = await apiGet<StockItem[]>('/stock/items', {
-    kitchen_uuid: params.kitchen_uuid || undefined,
-    search: params.search || undefined,
-    active_only: params.active_only ? 1 : undefined,
-    low_stock_only: params.low_stock_only ? 1 : undefined,
-    page: params.page,
-    per_page: perPage,
-  })
+  const { data, meta } = await apiGet<StockItem[]>(
+    '/stock/items',
+    {
+      kitchen_uuid: params.kitchen_uuid || undefined,
+      search: params.search || undefined,
+      active_only: params.active_only ? 1 : undefined,
+      low_stock_only: params.low_stock_only ? 1 : undefined,
+      page: params.page,
+      per_page: perPage,
+    },
+    { signal: params.signal },
+  )
   return {
     items: data,
     meta: mapPageMeta(meta, data.length, perPage),

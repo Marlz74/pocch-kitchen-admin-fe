@@ -1,5 +1,5 @@
 import { apiGet, apiPatch, apiPost } from './client'
-import { mapPageMeta, type Paginated } from './pagination'
+import { fetchAllPages, mapPageMeta, type Paginated } from './pagination'
 
 /** Only food is discounted for staff; drinks and snacks are always full price. */
 export type MenuCategoryType = 'food' | 'snack' | 'drink'
@@ -66,18 +66,31 @@ export async function fetchCategories(params: {
   active_only?: boolean
   page?: number
   perPage?: number
+  signal?: AbortSignal
 }): Promise<Paginated<MenuCategory>> {
-  const { data, meta } = await apiGet<MenuCategory[]>('/menu/categories', {
-    kitchen_uuid: params.kitchen_uuid,
-    search: params.search,
-    active_only: params.active_only ? 1 : undefined,
-    page: params.page,
-    per_page: params.perPage ?? 15,
-  })
+  const { data, meta } = await apiGet<MenuCategory[]>(
+    '/menu/categories',
+    {
+      kitchen_uuid: params.kitchen_uuid,
+      search: params.search,
+      active_only: params.active_only ? 1 : undefined,
+      page: params.page,
+      per_page: params.perPage ?? 15,
+    },
+    { signal: params.signal },
+  )
   return {
     items: data,
     meta: mapPageMeta(meta, data.length, params.perPage ?? 15),
   }
+}
+
+/** Every category of a kitchen (all pages), for filters and pickers. */
+export async function fetchAllCategories(params: {
+  kitchen_uuid: string
+  active_only?: boolean
+}): Promise<MenuCategory[]> {
+  return fetchAllPages((page) => fetchCategories({ ...params, page, perPage: 100 }))
 }
 
 export async function createCategory(payload: {
@@ -110,17 +123,22 @@ export async function fetchMeals(params: {
   is_active?: boolean
   page?: number
   perPage?: number
+  signal?: AbortSignal
 }): Promise<Paginated<Meal>> {
-  const { data, meta } = await apiGet<Meal[]>('/menu/meals', {
-    kitchen_uuid: params.kitchen_uuid,
-    category_uuid: params.category_uuid,
-    search: params.search,
-    active_only: params.active_only ? 1 : undefined,
-    is_active:
-      params.is_active === undefined ? undefined : params.is_active ? 1 : 0,
-    page: params.page,
-    per_page: params.perPage ?? 15,
-  })
+  const { data, meta } = await apiGet<Meal[]>(
+    '/menu/meals',
+    {
+      kitchen_uuid: params.kitchen_uuid,
+      category_uuid: params.category_uuid,
+      search: params.search,
+      active_only: params.active_only ? 1 : undefined,
+      is_active:
+        params.is_active === undefined ? undefined : params.is_active ? 1 : 0,
+      page: params.page,
+      per_page: params.perPage ?? 15,
+    },
+    { signal: params.signal },
+  )
   return {
     items: data,
     meta: mapPageMeta(meta, data.length, params.perPage ?? 15),

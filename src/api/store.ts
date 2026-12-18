@@ -1,5 +1,5 @@
 import { apiDelete, apiDownload, apiGet, apiPatch, apiPost } from './client'
-import { mapPageMeta, type Paginated } from './pagination'
+import { fetchAllPages, mapPageMeta, type Paginated } from './pagination'
 
 /** Quantities arrive as decimal strings ("2.500"). */
 export type Qty = string
@@ -222,6 +222,14 @@ export async function fetchStoreItems(params: {
     per_page: perPage,
   })
   return { items: data, meta: mapPageMeta(meta, data.length, perPage) }
+}
+
+/** Every store item for pickers (all pages, not just the first). */
+export async function fetchAllStoreItems(params: {
+  kitchenUuid: string
+  activeOnly?: boolean
+}): Promise<StoreItem[]> {
+  return fetchAllPages((page) => fetchStoreItems({ ...params, page, perPage: 100 }))
 }
 
 export async function createStoreItem(kitchenUuid: string, payload: {

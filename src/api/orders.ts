@@ -140,19 +140,24 @@ export async function fetchOrders(params: {
   unprinted?: boolean
   page?: number
   perPage?: number
+  signal?: AbortSignal
 }): Promise<Paginated<Order>> {
   const perPage = params.perPage ?? 20
-  const { data, meta } = await apiGet<Order[]>('/orders', {
-    kitchen_uuid: params.kitchen_uuid,
-    scope: params.scope,
-    status: params.status,
-    channel: params.channel,
-    search: params.search,
-    completed_on: params.completed_on,
-    unprinted: params.unprinted ? 1 : undefined,
-    page: params.page,
-    per_page: perPage,
-  })
+  const { data, meta } = await apiGet<Order[]>(
+    '/orders',
+    {
+      kitchen_uuid: params.kitchen_uuid,
+      scope: params.scope,
+      status: params.status,
+      channel: params.channel,
+      search: params.search,
+      completed_on: params.completed_on,
+      unprinted: params.unprinted ? 1 : undefined,
+      page: params.page,
+      per_page: perPage,
+    },
+    { signal: params.signal },
+  )
   return {
     items: data,
     meta: mapPageMeta(meta, data.length, perPage),
@@ -227,23 +232,33 @@ export async function lookupCustomers(params: {
   kitchen_uuid: string
   q: string
   limit?: number
+  signal?: AbortSignal
 }): Promise<CustomerHit[]> {
-  const { data } = await apiGet<CustomerHit[]>('/customers/lookup', {
-    kitchen_uuid: params.kitchen_uuid,
-    q: params.q,
-    limit: params.limit ?? 8,
-  })
+  const { data } = await apiGet<CustomerHit[]>(
+    '/customers/lookup',
+    {
+      kitchen_uuid: params.kitchen_uuid,
+      q: params.q,
+      limit: params.limit ?? 8,
+    },
+    { signal: params.signal },
+  )
   return data
 }
 
 export async function lookupStaff(params: {
   q: string
   limit?: number
+  signal?: AbortSignal
 }): Promise<StaffHit[]> {
-  const { data } = await apiGet<StaffHit[]>('/staff/lookup', {
-    q: params.q,
-    limit: params.limit ?? 8,
-  })
+  const { data } = await apiGet<StaffHit[]>(
+    '/staff/lookup',
+    {
+      q: params.q,
+      limit: params.limit ?? 8,
+    },
+    { signal: params.signal },
+  )
   return data
 }
 

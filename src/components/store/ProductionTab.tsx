@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Plus, Search, TriangleAlert, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { emptyPageMeta, type PageMeta } from '../../api/pagination'
-import { BATCH_STATUS as STATUS_LABEL, fetchBatches, fetchStoreItems, qty, startBatch, type ProductionBatch, type StoreItem } from '../../api/store'
+import { BATCH_STATUS as STATUS_LABEL, fetchAllStoreItems, fetchBatches, qty, startBatch, type ProductionBatch, type StoreItem } from '../../api/store'
 import { localIsoDate } from '../../lib/dates'
 import { rangeBounds } from '../../lib/dateRange'
 import { errorMessage } from '../../lib/errors'
@@ -225,9 +225,9 @@ function NewBatchDrawer({
 
   useEffect(() => {
     let active = true
-    fetchStoreItems({ kitchenUuid, activeOnly: true, perPage: 100 })
+    fetchAllStoreItems({ kitchenUuid, activeOnly: true })
       .then((result) => {
-        if (active) setItems(result.items)
+        if (active) setItems(result)
       })
       .catch(() => undefined)
     return () => {

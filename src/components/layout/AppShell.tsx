@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { Suspense, useState, type ReactNode } from 'react'
 import { ChevronRight, Menu, X, LogOut } from 'lucide-react'
 import {
   NavLink,
@@ -18,6 +18,7 @@ import { NotificationsProvider } from '../../context/Notifications'
 import { WorkspaceScopeProvider } from '../../context/WorkspaceScope'
 import { ConfirmDialog } from '../patterns/ConfirmDialog'
 import { NotificationBell } from '../patterns/NotificationBell'
+import { RouteFallback } from '../patterns/RouteFallback'
 import { WorkspaceScopeControls } from './WorkspaceScopeControls'
 import { cn } from '../../lib/cn'
 
@@ -296,7 +297,9 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <main className="mx-auto w-full max-w-7xl px-4 py-6 pb-16 sm:px-6 lg:px-8">
-            {children ?? <Outlet />}
+            <Suspense fallback={<RouteFallback />}>
+              {children ?? <Outlet />}
+            </Suspense>
           </main>
         </div>
       </div>
@@ -339,7 +342,13 @@ function AdminPortalGate({
   return (
     <WorkspaceScopeProvider>
       <NotificationsProvider>
-        {bare ? (children ?? <Outlet />) : <AppShellFrame>{children}</AppShellFrame>}
+        {bare ? (
+          <Suspense fallback={<RouteFallback fullScreen />}>
+            {children ?? <Outlet />}
+          </Suspense>
+        ) : (
+          <AppShellFrame>{children}</AppShellFrame>
+        )}
       </NotificationsProvider>
     </WorkspaceScopeProvider>
   )

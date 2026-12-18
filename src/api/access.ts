@@ -8,7 +8,7 @@ import type {
   UserRoleAssignment,
   UserStatus,
 } from '../data/access'
-import { mapPageMeta, type PageMeta } from './pagination'
+import { fetchAllPages, mapPageMeta, type PageMeta } from './pagination'
 
 type ApiRoleAssignment = {
   id: string
@@ -268,10 +268,12 @@ export async function fetchRoles(params?: {
   }
 }
 
-/** Role pickers / filters — one capped page. */
+/** Role pickers / filters — every page, so no role is left out. */
 export async function fetchAllRoles(search?: string): Promise<AccessRole[]> {
-  const result = await fetchRoles({ search, perPage: 100, page: 1 })
-  return result.roles
+  return fetchAllPages(async (page) => {
+    const result = await fetchRoles({ search, perPage: 100, page })
+    return { items: result.roles, meta: result.meta }
+  })
 }
 
 export async function fetchPermissions(): Promise<Permission[]> {

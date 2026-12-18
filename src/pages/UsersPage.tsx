@@ -13,9 +13,10 @@ import {
   type StaffSyncResult,
 } from '../api/access'
 import { fetchVisitors } from '../api/customers'
-import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
+import type { Kitchen } from '../api/organisation'
 import { useMe } from '../context/Me'
 import { useNotifications } from '../context/Notifications'
+import { useWorkspaceScope } from '../context/WorkspaceScope'
 import {
   DataTable,
   type DataTableColumn,
@@ -117,8 +118,10 @@ export function UsersPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draftRoleSlug, setDraftRoleSlug] = useState('staff')
   const [draftScope, setDraftScope] = useState('global')
-  const [draftKitchenUuid, setDraftKitchenUuid] = useState('')
-  const [kitchens, setKitchens] = useState<Kitchen[]>([])
+  const { kitchens } = useWorkspaceScope()
+  const [pickedKitchenUuid, setDraftKitchenUuid] = useState('')
+  // Until someone picks a kitchen, default to the first one.
+  const draftKitchenUuid = pickedKitchenUuid || kitchens[0]?.id || ''
   const [statusConfirm, setStatusConfirm] = useState<{
     user: AdminUser
     next: UserStatus
@@ -140,12 +143,10 @@ export function UsersPage() {
 
   useEffect(() => {
     let cancelled = false
-    void Promise.all([fetchAllRoles(), fetchAllActiveKitchens()])
-      .then(([roleItems, kitchenItems]) => {
+    void fetchAllRoles()
+      .then((roleItems) => {
         if (cancelled) return
         setRoles(roleItems)
-        setKitchens(kitchenItems)
-        setDraftKitchenUuid((current) => current || kitchenItems[0]?.id || '')
       })
       .catch(() => {
         /* role filter still usable with empty list */

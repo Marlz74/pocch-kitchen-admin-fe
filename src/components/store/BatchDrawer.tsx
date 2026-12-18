@@ -7,7 +7,7 @@ import {
   batchAction,
   createProcessedItem,
   fetchBatch,
-  fetchStoreItems,
+  fetchAllStoreItems,
   fetchStoreList,
   qty,
   unitLabel,
@@ -95,13 +95,13 @@ export function BatchDrawer({
     if (!batchId || !canProduce) return
     let active = true
     Promise.all([
-      fetchStoreItems({ kitchenUuid, activeOnly: true, perPage: 100 }),
+      fetchAllStoreItems({ kitchenUuid, activeOnly: true }),
       fetchStoreList(kitchenUuid, 'processed-items', true),
       fetchStoreList(kitchenUuid, 'destinations', true),
     ])
       .then(([items, made, places]) => {
         if (!active) return
-        setStoreItems(items.items)
+        setStoreItems(items)
         setProcessed(made)
         setDestinations(places)
       })

@@ -1,5 +1,5 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from './client'
-import { emptyPageMeta, mapPageMeta, type Paginated } from './pagination'
+import { emptyPageMeta, fetchAllPages, mapPageMeta, type Paginated } from './pagination'
 
 export type Kitchen = {
   id: string
@@ -33,10 +33,9 @@ export async function fetchKitchens(params?: {
   }
 }
 
-/** Convenience for selectors / workspace (capped page size). */
+/** Every active kitchen, for selectors and the workspace switcher. */
 export async function fetchAllActiveKitchens(): Promise<Kitchen[]> {
-  const result = await fetchKitchens({ active: true, perPage: 100, page: 1 })
-  return result.items
+  return fetchAllPages((page) => fetchKitchens({ active: true, perPage: 100, page }))
 }
 
 export async function createKitchen(payload: {

@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   createCategory,
   createMeal,
+  fetchAllCategories,
   fetchAvailability,
   fetchCategories,
   fetchMeals,
@@ -13,12 +14,12 @@ import {
   CATEGORY_TYPE_OPTIONS,
   DEFAULT_PREP_MINUTES,
   type Meal,
+  type MealAvailability,
   type MenuCategory,
   type MenuCategoryType,
 } from '../api/menu'
-import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
-import { emptyPageMeta, type PageMeta } from '../api/pagination'
-import { fetchStockItems } from '../api/stock'
+import { emptyPageMeta, fetchAllPages, type PageMeta } from '../api/pagination'
+import { fetchStockItems, type StockItem } from '../api/stock'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import {
   DataTable,
@@ -37,6 +38,7 @@ import {
 import { Badge, Button, Input, Select, Switch } from '../components/ui'
 import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
+import { usePaginatedQuery } from '../hooks/usePaginatedQuery'
 import { cn } from '../lib/cn'
 import {
   formatNaira,
@@ -119,6 +121,42 @@ function emptyMealForm(categoryId = ''): MealFormState {
   }
 }
 
+/** Today's board rows: each meal with its availability and linked stock. */
+function buildDayRows(
+  meals: Meal[],
+  availability: MealAvailability[],
+  stockItems: StockItem[],
+): DayRow[] {
+  const byMeal = new Map(availability.map((row) => [row.meal_id, row]))
+  const stockByMeal = new Map(
+    stockItems
+      .filter((item) => item.meal?.id)
+      .map((item) => [item.meal!.id, item] as const),
+  )
+  return meals.map((meal) => {
+    const slot = byMeal.get(meal.id)
+    const stock = stockByMeal.get(meal.id)
+    const linked = Boolean(slot?.inventory_linked) || Boolean(stock)
+    const sellableFromStock = stock
+      ? Math.floor(
+          Math.max(0, stock.remaining_quantity) /
+            Math.max(1, stock.meal?.quantity_per_sale ?? 1),
+        )
+      : null
+    return {
+      meal,
+      portions: String(slot?.portions_total ?? 0),
+      isAvailable: slot?.is_available ?? false,
+      remaining: linked
+        ? (slot?.sellable_remaining ?? sellableFromStock)
+        : slot
+          ? slot.portions_remaining
+          : null,
+      inventoryLinked: linked,
+    }
+  })
+}
+
 const CATALOGUE_PAGE_SIZE = 15
 const BOARD_PAGE_SIZE = 15
 const CATEGORY_PAGE_SIZE = 15
@@ -128,24 +166,19 @@ export function MenuPage() {
     kitchen: workspaceKitchen,
     setKitchen: setWorkspaceKitchen,
     kitchenLabel,
+    kitchens,
+    kitchensReady,
   } = useWorkspaceScope()
   const { hasPermission } = useMe()
   // Counter and kitchen staff set today's menu and sold-out only;
   // editing meals, prices and categories needs "Manage the menu".
   const canEditMenu = hasPermission('menu.manage')
   const [tab, setTab] = useState<Tab>(canEditMenu ? 'catalogue' : 'today')
-  const [kitchens, setKitchens] = useState<Kitchen[]>([])
-  const [categories, setCategories] = useState<MenuCategory[]>([])
-  const [meals, setMeals] = useState<Meal[]>([])
-  const [mealMeta, setMealMeta] = useState<PageMeta>(
-    emptyPageMeta(CATALOGUE_PAGE_SIZE),
-  )
-  const [mealPage, setMealPage] = useState(1)
-  const [loading, setLoading] = useState(true)
+  // Category options per kitchen, so switching back and forth doesn't refetch.
+  const [categoryCache, setCategoryCache] = useState<Record<string, MenuCategory[]>>({})
   const [saving, setSaving] = useState(false)
 
   const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [categoryFilter, setCategoryFilter] = useState('all')
 
@@ -154,13 +187,7 @@ export function MenuPage() {
   const [mealForm, setMealForm] = useState<MealFormState>(emptyMealForm())
 
   const [categoriesOpen, setCategoriesOpen] = useState(false)
-  const [managedCategories, setManagedCategories] = useState<MenuCategory[]>([])
-  const [categoryMeta, setCategoryMeta] = useState<PageMeta>(
-    emptyPageMeta(CATEGORY_PAGE_SIZE),
-  )
-  const [categoryPage, setCategoryPage] = useState(1)
   const [categoryQuery, setCategoryQuery] = useState('')
-  const [debouncedCategoryQuery, setDebouncedCategoryQuery] = useState('')
   const [newCategoryName, setNewCategoryName] = useState('')
   const [newCategoryType, setNewCategoryType] =
     useState<MenuCategoryType>('food')
@@ -175,7 +202,9 @@ export function MenuPage() {
   } | null>(null)
 
   const [boardDate, setBoardDate] = useState(todayIso)
-  const [boardPage, setBoardPage] = useState(1)
+  const [boardPageState, setBoardPageState] = useState({ key: '', page: 1 })
+  const [boardReload, setBoardReload] = useState(0)
+  const [boardLoadedKey, setBoardLoadedKey] = useState<string | null>(null)
   const [boardMeta, setBoardMeta] = useState<PageMeta>(
     emptyPageMeta(BOARD_PAGE_SIZE),
   )
@@ -196,181 +225,161 @@ export function MenuPage() {
     )
   }, [kitchens, workspaceKitchen])
 
-  async function loadCategoryOptions(selectedId: string) {
-    const cats = await fetchCategories({
-      kitchen_uuid: selectedId,
-      perPage: 100,
-      page: 1,
-    })
-    setCategories(cats.items)
-    return cats.items
-  }
+  const categories = useMemo(
+    () => categoryCache[kitchenUuid] ?? [],
+    [categoryCache, kitchenUuid],
+  )
+  const categoriesReady = !kitchenUuid || kitchenUuid in categoryCache
 
-  async function loadCatalogue(selectedId: string) {
-    const isActive =
-      statusFilter === 'all' ? undefined : statusFilter === 'active'
-    const mealResult = await fetchMeals({
-      kitchen_uuid: selectedId,
-      search: debouncedQuery || undefined,
-      category_uuid: categoryFilter === 'all' ? undefined : categoryFilter,
-      is_active: isActive,
-      page: mealPage,
-      perPage: CATALOGUE_PAGE_SIZE,
-    })
-    setMeals(mealResult.items)
-    setMealMeta(mealResult.meta)
-    return mealResult.items
-  }
+  // "All kitchens" isn't a thing on this page: pin the workspace to the kitchen shown.
+  useEffect(() => {
+    if (workspaceKitchen !== 'all' || !kitchenUuid) return
+    const selected = kitchens.find((k) => k.id === kitchenUuid)
+    if (selected) setWorkspaceKitchen(selected.code.toLowerCase())
+  }, [workspaceKitchen, kitchenUuid, kitchens, setWorkspaceKitchen])
 
-  async function loadBoard(selectedId: string, date: string) {
-    const [mealResult, availability, stockResult] = await Promise.all([
+  const loadCategoryOptions = useCallback(async (selectedId: string) => {
+    const items = await fetchAllCategories({ kitchen_uuid: selectedId })
+    setCategoryCache((current) => ({ ...current, [selectedId]: items }))
+    return items
+  }, [])
+
+  // Categories: once per kitchen (refreshed after a category is changed).
+  useEffect(() => {
+    if (!kitchenUuid || categoriesReady) return
+    let active = true
+    fetchAllCategories({ kitchen_uuid: kitchenUuid })
+      .then((items) => {
+        if (active) setCategoryCache((current) => ({ ...current, [kitchenUuid]: items }))
+      })
+      .catch((error) => {
+        if (!active) return
+        setCategoryCache((current) => ({ ...current, [kitchenUuid]: [] }))
+        toast.error('Could not load menu', {
+          description: errorMessage(error, 'Try again.'),
+        })
+      })
+    return () => {
+      active = false
+    }
+  }, [kitchenUuid, categoriesReady])
+
+  const catalogue = usePaginatedQuery<
+    Meal,
+    { kitchenUuid: string; statusFilter: StatusFilter; categoryFilter: string }
+  >({
+    params: { kitchenUuid, statusFilter, categoryFilter },
+    search: query,
+    perPage: CATALOGUE_PAGE_SIZE,
+    enabled: tab === 'catalogue' && Boolean(kitchenUuid),
+    fetchPage: ({ params, search, page, perPage, signal }) =>
       fetchMeals({
-        kitchen_uuid: selectedId,
+        kitchen_uuid: params.kitchenUuid,
+        search: search || undefined,
+        category_uuid:
+          params.categoryFilter === 'all' ? undefined : params.categoryFilter,
+        is_active:
+          params.statusFilter === 'all'
+            ? undefined
+            : params.statusFilter === 'active',
+        page,
+        perPage,
+        signal,
+      }),
+    onError: (error) =>
+      toast.error('Could not load menu', {
+        description: errorMessage(error, 'Try again.'),
+      }),
+  })
+  const meals = catalogue.rows
+  const mealMeta = catalogue.meta
+  const setMealPage = catalogue.setPage
+  const reloadCatalogue = catalogue.reload
+
+  const managed = usePaginatedQuery<MenuCategory, { kitchenUuid: string }>({
+    params: { kitchenUuid },
+    search: categoryQuery,
+    perPage: CATEGORY_PAGE_SIZE,
+    enabled: categoriesOpen && Boolean(kitchenUuid),
+    fetchPage: ({ params, search, page, perPage, signal }) =>
+      fetchCategories({
+        kitchen_uuid: params.kitchenUuid,
+        search: search || undefined,
+        page,
+        perPage,
+        signal,
+      }),
+  })
+  const managedCategories = managed.rows
+  const categoryMeta = managed.meta
+  const setCategoryPage = managed.setPage
+
+  // Today's board: back to page 1 when the kitchen or day changes.
+  const boardFilterKey = `${kitchenUuid}|${boardDate}`
+  const boardPage =
+    boardPageState.key === boardFilterKey ? boardPageState.page : 1
+  const setBoardPage = (page: number) =>
+    setBoardPageState({ key: boardFilterKey, page })
+  const boardRequestKey = `${boardFilterKey}|${boardPage}|${boardReload}`
+  const boardLoading = boardLoadedKey !== boardRequestKey
+
+  useEffect(() => {
+    if (tab !== 'today' || !kitchenUuid) return
+    let active = true
+    Promise.all([
+      fetchMeals({
+        kitchen_uuid: kitchenUuid,
         active_only: true,
         page: boardPage,
         perPage: BOARD_PAGE_SIZE,
       }),
-      fetchAvailability({
-        kitchenUuid: selectedId,
-        availableOn: date,
-        perPage: 100,
-      }),
-      fetchStockItems({
-        kitchen_uuid: selectedId,
-        active_only: true,
-        perPage: 100,
-      }).catch(() => ({
-        items: [] as Awaited<ReturnType<typeof fetchStockItems>>['items'],
-      })),
+      fetchAllPages((page) =>
+        fetchAvailability({
+          kitchenUuid,
+          availableOn: boardDate,
+          page,
+          perPage: 100,
+        }),
+      ),
+      fetchAllPages((page) =>
+        fetchStockItems({
+          kitchen_uuid: kitchenUuid,
+          active_only: true,
+          page,
+          perPage: 100,
+        }),
+      ).catch(() => [] as StockItem[]),
     ])
-    const byMeal = new Map(availability.items.map((row) => [row.meal_id, row]))
-    const stockByMeal = new Map(
-      stockResult.items
-        .filter((item) => item.meal?.id)
-        .map((item) => [item.meal!.id, item] as const),
-    )
-    setBoardMeta(mealResult.meta)
-    setDayRows(
-      mealResult.items.map((meal) => {
-        const slot = byMeal.get(meal.id)
-        const stock = stockByMeal.get(meal.id)
-        const linked = Boolean(slot?.inventory_linked) || Boolean(stock)
-        const sellableFromStock = stock
-          ? Math.floor(
-              Math.max(0, stock.remaining_quantity) /
-                Math.max(1, stock.meal?.quantity_per_sale ?? 1),
-            )
-          : null
-        return {
-          meal,
-          portions: String(slot?.portions_total ?? 0),
-          isAvailable: slot?.is_available ?? false,
-          remaining: linked
-            ? (slot?.sellable_remaining ?? sellableFromStock)
-            : slot
-              ? slot.portions_remaining
-              : null,
-          inventoryLinked: linked,
-        }
-      }),
-    )
-    setBoardDirty(false)
-  }
-
-  async function loadManagedCategories(selectedId: string) {
-    const result = await fetchCategories({
-      kitchen_uuid: selectedId,
-      search: debouncedCategoryQuery || undefined,
-      page: categoryPage,
-      perPage: CATEGORY_PAGE_SIZE,
-    })
-    setManagedCategories(result.items)
-    setCategoryMeta(result.meta)
-  }
-
-  async function load() {
-    setLoading(true)
-    try {
-      const kitchenList = await fetchAllActiveKitchens()
-      setKitchens(kitchenList)
-      const selected =
-        kitchenList.find(
-          (k) =>
-            k.id === kitchenUuid || k.code.toLowerCase() === workspaceKitchen,
-        ) ?? kitchenList[0]
-      if (!selected) {
-        setCategories([])
-        setMeals([])
-        setDayRows([])
-        return
-      }
-      if (workspaceKitchen === 'all') {
-        setWorkspaceKitchen(selected.code.toLowerCase())
-      }
-      await loadCategoryOptions(selected.id)
-      if (tab === 'catalogue') {
-        await loadCatalogue(selected.id)
-      } else {
-        await loadBoard(selected.id, boardDate)
-      }
-      if (categoriesOpen) {
-        await loadManagedCategories(selected.id)
-      }
-    } catch (error) {
-      toast.error('Could not load menu', {
-        description: errorMessage(error, 'Try again.'),
+      .then(([mealResult, availability, stockItems]) => {
+        if (!active) return
+        setBoardMeta(mealResult.meta)
+        setDayRows(buildDayRows(mealResult.items, availability, stockItems))
+        setBoardDirty(false)
       })
-    } finally {
-      setLoading(false)
+      .catch((error) => {
+        if (!active) return
+        toast.error('Could not load menu', {
+          description: errorMessage(error, 'Try again.'),
+        })
+      })
+      .finally(() => {
+        if (active) setBoardLoadedKey(boardRequestKey)
+      })
+    return () => {
+      active = false
     }
+  }, [tab, kitchenUuid, boardDate, boardPage, boardRequestKey])
+
+  /** Reload meals everywhere on the page (catalogue and today's board). */
+  function reloadMeals() {
+    reloadCatalogue()
+    setBoardReload((n) => n + 1)
   }
 
-  useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
-    return () => window.clearTimeout(id)
-  }, [query])
-
-  useEffect(() => {
-    const id = window.setTimeout(
-      () => setDebouncedCategoryQuery(categoryQuery.trim()),
-      300,
-    )
-    return () => window.clearTimeout(id)
-  }, [categoryQuery])
-
-  useEffect(() => {
-    setMealPage(1)
-  }, [debouncedQuery, statusFilter, categoryFilter, workspaceKitchen])
-
-  useEffect(() => {
-    setBoardPage(1)
-  }, [boardDate, workspaceKitchen])
-
-  useEffect(() => {
-    setCategoryPage(1)
-  }, [debouncedCategoryQuery, workspaceKitchen])
-
-  useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    workspaceKitchen,
-    tab,
-    mealPage,
-    debouncedQuery,
-    statusFilter,
-    categoryFilter,
-    boardPage,
-    boardDate,
-  ])
-
-  useEffect(() => {
-    if (!categoriesOpen || !kitchenUuid) return
-    void loadManagedCategories(kitchenUuid).catch(() => {
-      /* keep last */
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categoriesOpen, categoryPage, debouncedCategoryQuery, kitchenUuid])
+  const loading =
+    !kitchensReady ||
+    !categoriesReady ||
+    (tab === 'catalogue' ? !catalogue.hasLoaded : boardLoadedKey === null)
 
   const boardSummary = useMemo(() => {
     const on = dayRows.filter((row) => row.isAvailable).length
@@ -459,7 +468,7 @@ export function MenuPage() {
       }
       setMealDialogOpen(false)
       setEditingMeal(null)
-      await load()
+      reloadMeals()
     } catch (error) {
       toast.error(
         editingMeal ? 'Could not update meal' : 'Could not add meal',
@@ -483,7 +492,7 @@ export function MenuPage() {
         confirmMeal.nextActive ? 'Meal activated' : 'Meal deactivated',
       )
       setConfirmMeal(null)
-      await load()
+      reloadMeals()
     } catch (error) {
       toast.error('Could not update meal', {
         description: errorMessage(error, 'Try again.'),
@@ -495,10 +504,8 @@ export function MenuPage() {
 
   async function refreshCategories() {
     if (!kitchenUuid) return
-    await Promise.all([
-      loadCategoryOptions(kitchenUuid),
-      loadManagedCategories(kitchenUuid),
-    ])
+    managed.reload()
+    await loadCategoryOptions(kitchenUuid)
   }
 
   async function onAddCategory() {
@@ -514,7 +521,7 @@ export function MenuPage() {
       setNewCategoryType('food')
       toast.success('Category added')
       await refreshCategories()
-      await load()
+      reloadMeals()
     } catch (error) {
       toast.error('Could not add category', {
         description: errorMessage(error, 'Try again.'),
@@ -534,7 +541,7 @@ export function MenuPage() {
       setEditingCategoryId(null)
       toast.success('Category updated')
       await refreshCategories()
-      await load()
+      reloadMeals()
     } catch (error) {
       toast.error('Could not update category', {
         description: errorMessage(error, 'Try again.'),
@@ -554,7 +561,7 @@ export function MenuPage() {
       await updateCategory(category.id, { type })
       toast.success(`${category.name} is now ${categoryTypeLabel(type)}`)
       await refreshCategories()
-      await load()
+      reloadMeals()
     } catch (error) {
       toast.error('Could not update category', {
         description: errorMessage(error, 'Try again.'),
@@ -572,7 +579,7 @@ export function MenuPage() {
         category.is_active ? 'Category deactivated' : 'Category activated',
       )
       await refreshCategories()
-      await load()
+      reloadMeals()
     } catch (error) {
       toast.error('Could not update category', {
         description: errorMessage(error, 'Try again.'),
@@ -592,7 +599,7 @@ export function MenuPage() {
   }
 
   async function onSaveBoard() {
-    if (!kitchenUuid || dayRows.length === 0 || saving) return
+    if (!kitchenUuid || dayRows.length === 0 || saving || boardLoading) return
     setSaving(true)
     try {
       await upsertAvailability({
@@ -611,7 +618,7 @@ export function MenuPage() {
       toast.success('Availability saved')
       setConfirmSaveBoard(false)
       setBoardDirty(false)
-      await loadBoard(kitchenUuid, boardDate)
+      setBoardReload((n) => n + 1)
     } catch (error) {
       toast.error('Could not save availability', {
         description: errorMessage(error, 'Try again.'),
@@ -748,7 +755,7 @@ export function MenuPage() {
             <Button
               type="button"
               className="h-10 shrink-0 whitespace-nowrap rounded-full px-4"
-              disabled={!kitchenUuid || dayRows.length === 0 || !boardDirty}
+              disabled={!kitchenUuid || dayRows.length === 0 || !boardDirty || boardLoading}
               onClick={() => setConfirmSaveBoard(true)}
             >
               {saving ? 'Saving…' : 'Save availability'}
@@ -857,21 +864,21 @@ export function MenuPage() {
               ) : meals.length === 0 ? (
                 <EmptyState
                   title={
-                    debouncedQuery ||
+                    query.trim() ||
                     statusFilter !== 'all' ||
                     categoryFilter !== 'all'
                       ? 'No meals match'
                       : 'No meals yet'
                   }
                   description={
-                    debouncedQuery ||
+                    query.trim() ||
                     statusFilter !== 'all' ||
                     categoryFilter !== 'all'
                       ? 'Try another search or filter.'
                       : 'Add your first meal for this kitchen.'
                   }
                   action={
-                    !debouncedQuery &&
+                    !query.trim() &&
                     statusFilter === 'all' &&
                     categoryFilter === 'all' ? (
                       <button

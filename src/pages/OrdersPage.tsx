@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
 import {
   fetchOrder,
   fetchOrders,
@@ -11,7 +10,6 @@ import {
   type Order,
   type OrderPayment,
 } from '../api/orders'
-import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { CounterCheckout } from '../components/orders/CounterCheckout'
 import { OrdersQueueBoard } from '../components/orders/OrdersQueueBoard'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
@@ -24,6 +22,7 @@ import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input, Select } from '../components/ui'
 import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
+import { usePaginatedQuery } from '../hooks/usePaginatedQuery'
 import { cn } from '../lib/cn'
 import { formatNaira } from '../lib/money'
 import {
@@ -90,24 +89,38 @@ function tabFromParam(value: string | null): Tab {
   return value === 'history' || value === 'counter' ? value : 'queue'
 }
 
+/** What happens to the money when this order is cancelled. */
+function cancelRefundNote(order: Order): string | null {
+  const paid = !['awaiting_payment', 'awaiting_approval'].includes(order.status)
+  if (!paid || order.total_kobo <= 0) return null
+  // Counter sales were paid at the till, so the till pays it back.
+  if (order.channel === 'pos') {
+    return ` ${formatNaira(order.total_kobo)} was paid at the counter. Give the money back at the till. It won't go to their wallet.`
+  }
+  if (order.buyer_type === 'staff') {
+    return ` ${formatNaira(order.total_kobo)} was paid. The money goes back to their wallet.`
+  }
+  return null
+}
+
 export function OrdersPage() {
-  const { kitchen: workspaceKitchen, kitchenLabel } = useWorkspaceScope()
+  const {
+    kitchen: workspaceKitchen,
+    kitchenLabel,
+    kitchens,
+    kitchensReady,
+  } = useWorkspaceScope()
   const { hasPermission } = useMe()
   const canVerifyPayment = hasPermission('payments.verify')
   const [searchParams, setSearchParams] = useSearchParams()
   const focusOrderId = searchParams.get('focus')
   // `?tab=` lets other pages (e.g. Finance) deep-link into a tab.
   const [tab, setTab] = useState<Tab>(() => tabFromParam(searchParams.get('tab')))
-  const [kitchens, setKitchens] = useState<Kitchen[]>([])
-  const [orders, setOrders] = useState<Order[]>([])
-  const [meta, setMeta] = useState<PageMeta>(emptyPageMeta(PAGE_SIZE))
-  const [page, setPage] = useState(1)
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [channelFilter, setChannelFilter] =
     useState<OrderChannelFilter>('all')
-  const [loading, setLoading] = useState(true)
   const [live, setLive] = useState(false)
   const [boardReloadToken, setBoardReloadToken] = useState(0)
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null)
@@ -129,47 +142,35 @@ export function OrdersPage() {
     )
   }, [kitchens, workspaceKitchen])
 
-  async function loadHistory(selectedId: string) {
-    const result = await fetchOrders({
-      kitchen_uuid: selectedId,
-      scope: statusFilter === 'all' ? 'history' : undefined,
-      status: statusFilter === 'all' ? undefined : statusFilter,
-      search: debouncedQuery || undefined,
-      channel: channelFilter,
-      page,
-      perPage: PAGE_SIZE,
-    })
-    setOrders(result.items)
-    setMeta(result.meta)
-    setSelectedOrder((current) => {
-      if (!current) return null
-      return result.items.find((row) => row.id === current.id) ?? current
-    })
-  }
-
-  async function load() {
-    setLoading(true)
-    try {
-      const kitchenList = await fetchAllActiveKitchens()
-      setKitchens(kitchenList)
-      const selected =
-        kitchenList.find((k) => k.id === kitchenUuid) ?? kitchenList[0]
-      if (!selected) {
-        setOrders([])
-        setMeta(emptyPageMeta(PAGE_SIZE))
-        return
-      }
-      if (tab === 'history') {
-        await loadHistory(selected.id)
-      }
-    } catch (error) {
+  const history = usePaginatedQuery<
+    Order,
+    { kitchenUuid: string; statusFilter: string; channelFilter: OrderChannelFilter }
+  >({
+    params: { kitchenUuid, statusFilter, channelFilter },
+    search: query,
+    perPage: PAGE_SIZE,
+    enabled: tab === 'history' && Boolean(kitchenUuid),
+    fetchPage: ({ params, search, page, perPage, signal }) =>
+      fetchOrders({
+        kitchen_uuid: params.kitchenUuid,
+        scope: params.statusFilter === 'all' ? 'history' : undefined,
+        status: params.statusFilter === 'all' ? undefined : params.statusFilter,
+        search: search || undefined,
+        channel: params.channelFilter,
+        page,
+        perPage,
+        signal,
+      }),
+    onError: (error) =>
       toast.error('Could not load orders', {
         description: errorMessage(error, 'Try again.'),
-      })
-    } finally {
-      setLoading(false)
-    }
-  }
+      }),
+  })
+  const orders = history.rows
+  const setOrders = history.setRows
+  const meta = history.meta
+  const setPage = history.setPage
+  const reloadHistory = history.reload
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
@@ -203,41 +204,6 @@ export function OrdersPage() {
       cancelled = true
     }
   }, [focusOrderId, setSearchParams])
-
-  useEffect(() => {
-    setPage(1)
-  }, [debouncedQuery, statusFilter, channelFilter, workspaceKitchen, tab])
-
-  useEffect(() => {
-    if (tab === 'counter') {
-      setLoading(false)
-      return
-    }
-    if (tab === 'queue') {
-      // Board loads its own columns; only need kitchens.
-      setLoading(true)
-      void fetchAllActiveKitchens()
-        .then((kitchenList) => {
-          setKitchens(kitchenList)
-        })
-        .catch((error) => {
-          toast.error('Could not load kitchens', {
-            description: errorMessage(error, 'Try again.'),
-          })
-        })
-        .finally(() => setLoading(false))
-      return
-    }
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    workspaceKitchen,
-    page,
-    debouncedQuery,
-    statusFilter,
-    channelFilter,
-    tab,
-  ])
 
   function switchTab(next: Tab) {
     setTab(next)
@@ -274,10 +240,13 @@ export function OrdersPage() {
         current?.id === updated.id ? updated : current,
       )
       if (status === 'cancelled') {
+        const refundKobo = updated.refund?.amount_kobo ?? 0
         toast.success(
-          updated.refund?.amount_kobo
-            ? `Order cancelled · ${formatNaira(updated.refund.amount_kobo)} refunded to wallet`
-            : 'Order cancelled',
+          refundKobo <= 0
+            ? 'Order cancelled'
+            : updated.channel === 'pos'
+              ? `Order cancelled · give ${formatNaira(refundKobo)} back at the till`
+              : `Order cancelled · ${formatNaira(refundKobo)} refunded to wallet`,
         )
         setConfirmCancel(null)
         setCancelReason('')
@@ -290,8 +259,8 @@ export function OrdersPage() {
       }
       if (tab === 'queue') {
         setBoardReloadToken((token) => token + 1)
-      } else if (tab === 'history' && kitchenUuid) {
-        await loadHistory(kitchenUuid)
+      } else if (tab === 'history') {
+        reloadHistory()
       }
     } catch (error) {
       toast.error(
@@ -322,8 +291,8 @@ export function OrdersPage() {
       toast.success('Payment confirmed')
       if (tab === 'queue') {
         setBoardReloadToken((token) => token + 1)
-      } else if (tab === 'history' && kitchenUuid) {
-        await loadHistory(kitchenUuid)
+      } else if (tab === 'history') {
+        reloadHistory()
       }
     } catch (error) {
       toast.error('Could not confirm payment', {
@@ -339,8 +308,9 @@ export function OrdersPage() {
     statusFilter !== 'all' ||
     channelFilter !== 'all'
 
+  // Skeleton only until the first answer: later searches keep the list on screen.
   const showPageLoading =
-    loading && (tab === 'history' || (tab === 'queue' && !kitchenUuid))
+    !kitchensReady || (tab === 'history' && Boolean(kitchenUuid) && !history.hasLoaded)
 
   return (
     <div className="space-y-6 animate-fade">
@@ -575,7 +545,12 @@ export function OrdersPage() {
       )}
 
       <OrderDetailDrawer
-        order={selectedOrder}
+        order={
+          // Show the freshest copy after the history list reloads.
+          selectedOrder
+            ? (orders.find((row) => row.id === selectedOrder.id) ?? selectedOrder)
+            : null
+        }
         busy={statusBusyId === selectedOrder?.id}
         verifyBusy={verifyBusy}
         canVerifyPayment={canVerifyPayment}
@@ -594,10 +569,7 @@ export function OrdersPage() {
             <>
               {confirmCancel.order_number} will be marked cancelled. This cannot be
               undone.
-              {confirmCancel.buyer_type === 'staff' &&
-              !['awaiting_payment', 'awaiting_approval'].includes(confirmCancel.status)
-                ? ` ${formatNaira(confirmCancel.total_kobo)} goes back to the staff member's wallet.`
-                : null}
+              {cancelRefundNote(confirmCancel)}
             </>
           ) : null
         }

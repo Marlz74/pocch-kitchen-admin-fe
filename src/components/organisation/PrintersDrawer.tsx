@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, Download, KeyRound, Plus, Printer, RotateCcw, Search, Send, SquareDashed, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { CATEGORY_TYPE_OPTIONS, type MenuCategoryType } from '../../api/menu'
@@ -120,6 +120,8 @@ export function PrintersDrawer({
   )
 }
 
+const LOAD_ERROR_TOAST = 'printers-load-error'
+
 function PrintersPanel({ kitchenId }: { kitchenId: string }) {
   const [printers, setPrinters] = useState<KitchenPrinter[] | null>(null)
   const [editing, setEditing] = useState<KitchenPrinter | 'new' | null>(null)
@@ -142,23 +144,43 @@ function PrintersPanel({ kitchenId }: { kitchenId: string }) {
     }
   }, [])
 
+  // Warn once when loading fails; stay quiet on repeat failures until it works again.
+  const loadFailed = useRef(false)
+
   const load = useCallback(async () => {
     try {
       const rows = await fetchPrinters(kitchenId)
       setPrinters(rows)
+      if (loadFailed.current) {
+        loadFailed.current = false
+        toast.dismiss(LOAD_ERROR_TOAST)
+      }
     } catch (error) {
       setPrinters((prev) => prev ?? [])
-      toast.error('Could not load printers', { description: errorMessage(error, 'Try again.') })
+      if (!loadFailed.current) {
+        loadFailed.current = true
+        toast.error('Could not load printers', {
+          id: LOAD_ERROR_TOAST,
+          description: errorMessage(error, 'Try again.'),
+        })
+      }
     }
   }, [kitchenId])
 
   useEffect(() => {
     const first = window.setTimeout(() => void load(), 0)
-    // Keep online / offline fresh while the panel is open.
-    const timer = window.setInterval(() => void load(), 15_000)
+    // Keep online / offline fresh while the panel is open and on screen.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load()
+    }, 15_000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       window.clearTimeout(first)
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [load])
 

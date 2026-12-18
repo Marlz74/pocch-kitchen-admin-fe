@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '../lib/cn'
-import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
-import { fetchCategories, fetchMeals, type Meal, type MenuCategory } from '../api/menu'
+import { fetchAllCategories, fetchMeals, type Meal, type MenuCategory } from '../api/menu'
 import {
   createDiscountRule,
   deleteDiscountRule,
@@ -33,6 +32,7 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input, Select } from '../components/ui'
+import { useWorkspaceScope } from '../context/WorkspaceScope'
 import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 12
@@ -152,7 +152,7 @@ export function PricingPage() {
   const [meta, setMeta] = useState<PageMeta>(emptyPageMeta(PAGE_SIZE))
   const [page, setPage] = useState(1)
   const [scopeFilter, setScopeFilter] = useState('all')
-  const [kitchens, setKitchens] = useState<Kitchen[]>([])
+  const { kitchens } = useWorkspaceScope()
   const [meals, setMeals] = useState<Meal[]>([])
   const [mealSearch, setMealSearch] = useState('')
   const [debouncedMealSearch, setDebouncedMealSearch] = useState('')
@@ -189,9 +189,6 @@ export function PricingPage() {
   }
 
   useEffect(() => {
-    void fetchAllActiveKitchens()
-      .then(setKitchens)
-      .catch(() => setKitchens([]))
     void fetchEntitlementSettings()
       .then((settings) => {
         setLimit(settings.staff_daily_discount_limit)
@@ -261,10 +258,10 @@ export function PricingPage() {
     const kitchenUuid = form.kitchen_uuid || kitchens[0]?.id
     if (!kitchenUuid) return
     let cancelled = false
-    void fetchCategories({ kitchen_uuid: kitchenUuid, active_only: true, perPage: 100 })
+    void fetchAllCategories({ kitchen_uuid: kitchenUuid, active_only: true })
       .then((result) => {
         if (!cancelled) {
-          setFoodCategories(result.items.filter((c) => (c.type ?? 'food') === 'food'))
+          setFoodCategories(result.filter((c) => (c.type ?? 'food') === 'food'))
         }
       })
       .catch(() => {

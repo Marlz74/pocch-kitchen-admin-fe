@@ -55,15 +55,20 @@ export async function fetchPacks(params: {
   active_only?: boolean
   page?: number
   perPage?: number
+  signal?: AbortSignal
 }): Promise<Paginated<StaffPack>> {
   const perPage = params.perPage ?? 20
-  const { data, meta } = await apiGet<StaffPack[]>('/packs', {
-    search: params.search,
-    availability: params.availability,
-    active_only: params.active_only ? 1 : undefined,
-    page: params.page,
-    per_page: perPage,
-  })
+  const { data, meta } = await apiGet<StaffPack[]>(
+    '/packs',
+    {
+      search: params.search,
+      availability: params.availability,
+      active_only: params.active_only ? 1 : undefined,
+      page: params.page,
+      per_page: perPage,
+    },
+    { signal: params.signal },
+  )
   return {
     items: data,
     meta: mapPageMeta(meta, data.length, perPage),

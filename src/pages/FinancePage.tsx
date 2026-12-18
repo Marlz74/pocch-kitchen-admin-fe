@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
@@ -9,7 +9,6 @@ import {
   type WalletLiability,
 } from '../api/finance'
 import { confirmPackPayment } from '../api/orders'
-import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable } from '../components/patterns/DataTable'
 import { Drawer } from '../components/patterns/Drawer'
@@ -22,6 +21,7 @@ import { StatCard } from '../components/patterns/StatCard'
 import { Badge, Button, DateRangeFilter, Input, type DateRangeValue } from '../components/ui'
 import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
+import { usePaginatedQuery } from '../hooks/usePaginatedQuery'
 import { formatNaira } from '../lib/money'
 import { localIsoDate } from '../lib/dates'
 import { errorMessage } from '../lib/errors'
@@ -79,26 +79,40 @@ export function FinancePage() {
   const [summary, setSummary] = useState<FinanceSummary | null>(null)
   const [liability, setLiability] = useState<WalletLiability | null>(null)
   const [dateRange, setDateRange] = useState<DateRangeValue>({ preset: 'month' })
-  const [paymentIssues, setPaymentIssues] = useState<PaymentIssue[]>([])
-  const [issuesMeta, setIssuesMeta] = useState<PageMeta>(emptyPageMeta(10))
-  const [issuesPage, setIssuesPage] = useState(1)
   const [issuesQuery, setIssuesQuery] = useState('')
-  const [debouncedIssuesQuery, setDebouncedIssuesQuery] = useState('')
-  const [issuesLoading, setIssuesLoading] = useState(true)
   const [verifyBusyRef, setVerifyBusyRef] = useState<string | null>(null)
   const [detailIssue, setDetailIssue] = useState<PaymentIssue | null>(null)
   const [confirmIssue, setConfirmIssue] = useState<PaymentIssue | null>(null)
 
-  useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedIssuesQuery(issuesQuery.trim()), 300)
-    return () => window.clearTimeout(id)
-  }, [issuesQuery])
+  const loadGen = useRef(0)
 
-  useEffect(() => {
-    setIssuesPage(1)
-  }, [debouncedIssuesQuery, kitchenUuid])
+  const {
+    rows: paymentIssues,
+    meta: issuesMeta,
+    loading: issuesLoading,
+    reload: loadPaymentIssues,
+    setPage: setIssuesPage,
+  } = usePaginatedQuery<PaymentIssue, { kitchenUuid: string | null }>({
+    params: { kitchenUuid },
+    search: issuesQuery,
+    perPage: 10,
+    fetchPage: ({ params, search, page, perPage, signal }) =>
+      fetchPaymentIssues({
+        kitchen_uuid: params.kitchenUuid ?? undefined,
+        search: search || undefined,
+        page,
+        perPage,
+        signal,
+      }),
+    onError: (error) =>
+      toast.error('Could not load payment issues', {
+        description: errorMessage(error, 'Try again.'),
+      }),
+  })
 
   async function load() {
+    // Only the newest request may update the page (kitchen or dates may change mid-load).
+    const gen = ++loadGen.current
     setLoading(true)
     try {
       const bounds = rangeBounds(dateRange)
@@ -109,14 +123,16 @@ export function FinancePage() {
         page: 1,
         perPage: 5,
       })
+      if (gen !== loadGen.current) return
       setSummary(result.summary)
       setLiability(result.liability)
     } catch (error) {
+      if (gen !== loadGen.current) return
       toast.error('Could not load finance', {
         description: errorMessage(error, 'Try again.'),
       })
     } finally {
-      setLoading(false)
+      if (gen === loadGen.current) setLoading(false)
     }
   }
 
@@ -124,31 +140,6 @@ export function FinancePage() {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kitchenUuid, dateRange])
-
-  async function loadPaymentIssues() {
-    setIssuesLoading(true)
-    try {
-      const result = await fetchPaymentIssues({
-        kitchen_uuid: kitchenUuid ?? undefined,
-        search: debouncedIssuesQuery || undefined,
-        page: issuesPage,
-        perPage: 10,
-      })
-      setPaymentIssues(result.items)
-      setIssuesMeta(result.meta)
-    } catch (error) {
-      toast.error('Could not load payment issues', {
-        description: errorMessage(error, 'Try again.'),
-      })
-    } finally {
-      setIssuesLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void loadPaymentIssues()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kitchenUuid, issuesPage, debouncedIssuesQuery])
 
   async function onVerifyIssue(issue: PaymentIssue) {
     const reference = issue.payment.reference
@@ -163,7 +154,7 @@ export function FinancePage() {
           ? 'Pack payment confirmed · staff notified'
           : `Payment status: ${result.payment.status ?? 'unknown'}`,
       )
-      await loadPaymentIssues()
+      loadPaymentIssues()
       await load()
     } catch (error) {
       toast.error('Could not confirm payment', {

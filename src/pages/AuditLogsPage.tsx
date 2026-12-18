@@ -6,7 +6,6 @@ import {
   type AuditActionOption,
   type AuditLog,
 } from '../api/audit'
-import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
 import { EmptyState } from '../components/patterns/EmptyState'
 import { PageHeader } from '../components/patterns/PageHeader'
@@ -14,59 +13,39 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Input, Select } from '../components/ui'
+import { usePaginatedQuery } from '../hooks/usePaginatedQuery'
 import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 20
 
 export function AuditLogsPage() {
-  const [loading, setLoading] = useState(true)
-  const [rows, setRows] = useState<AuditLog[]>([])
-  const [meta, setMeta] = useState<PageMeta>(emptyPageMeta(PAGE_SIZE))
-  const [page, setPage] = useState(1)
   const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [action, setAction] = useState('all')
   const [actions, setActions] = useState<AuditActionOption[]>([])
 
-  useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 300)
-    return () => window.clearTimeout(id)
-  }, [query])
-
-  useEffect(() => {
-    setPage(1)
-  }, [debouncedQuery, action])
+  const { rows, meta, loading, setPage } = usePaginatedQuery<AuditLog, { action: string }>({
+    params: { action },
+    search: query,
+    perPage: PAGE_SIZE,
+    fetchPage: ({ params, search, page, perPage, signal }) =>
+      fetchAuditLogs({
+        search: search || undefined,
+        action: params.action === 'all' ? undefined : params.action,
+        page,
+        perPage,
+        signal,
+      }),
+    onError: (error) =>
+      toast.error('Could not load audit logs', {
+        description: errorMessage(error, 'Try again.'),
+      }),
+  })
 
   useEffect(() => {
     void fetchAuditActions()
       .then(setActions)
       .catch(() => setActions([]))
   }, [])
-
-  async function load() {
-    setLoading(true)
-    try {
-      const result = await fetchAuditLogs({
-        search: debouncedQuery || undefined,
-        action: action === 'all' ? undefined : action,
-        page,
-        perPage: PAGE_SIZE,
-      })
-      setRows(result.items)
-      setMeta(result.meta)
-    } catch (error) {
-      toast.error('Could not load audit logs', {
-        description: errorMessage(error, 'Try again.'),
-      })
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedQuery, action])
 
   const columns = useMemo<DataTableColumn<AuditLog>[]>(
     () => [

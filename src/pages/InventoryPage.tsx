@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { fetchMeals, type Meal } from '../api/menu'
@@ -14,6 +14,7 @@ import {
   type StockMovement,
 } from '../api/stock'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
+import { usePaginatedQuery } from '../hooks/usePaginatedQuery'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
 import { Drawer } from '../components/patterns/Drawer'
@@ -68,13 +69,32 @@ type MovementAction = 'add_stock' | 'waste' | 'set_count'
 
 export function InventoryPage() {
   const { kitchenUuid } = useWorkspaceScope()
-  const [loading, setLoading] = useState(true)
-  const [items, setItems] = useState<StockItem[]>([])
-  const [meta, setMeta] = useState<PageMeta>(emptyPageMeta(PAGE_SIZE))
-  const [page, setPage] = useState(1)
   const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [lowStockOnly, setLowStockOnly] = useState(false)
+  const {
+    rows: items,
+    meta,
+    loading,
+    reload: loadItems,
+    setPage,
+  } = usePaginatedQuery<StockItem, { kitchenUuid: string | null; lowStockOnly: boolean }>({
+    params: { kitchenUuid, lowStockOnly },
+    search: query,
+    perPage: PAGE_SIZE,
+    fetchPage: ({ params, search, page, perPage, signal }) =>
+      fetchStockItems({
+        kitchen_uuid: params.kitchenUuid ?? undefined,
+        search: search || undefined,
+        low_stock_only: params.lowStockOnly,
+        page,
+        perPage,
+        signal,
+      }),
+    onError: (error) =>
+      toast.error('Could not load inventory', {
+        description: errorMessage(error, 'Try again.'),
+      }),
+  })
   const [meals, setMeals] = useState<Meal[]>([])
 
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -101,40 +121,6 @@ export function InventoryPage() {
     editing?.meal?.name ??
     'this meal'
   const saleQty = Math.max(1, Number(form.quantity_per_sale) || 1)
-
-  useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedQuery(query.trim()), 250)
-    return () => window.clearTimeout(t)
-  }, [query])
-
-  useEffect(() => {
-    setPage(1)
-  }, [kitchenUuid])
-
-  const loadItems = useCallback(async () => {
-    setLoading(true)
-    try {
-      const result = await fetchStockItems({
-        kitchen_uuid: kitchenUuid ?? undefined,
-        search: debouncedQuery || undefined,
-        low_stock_only: lowStockOnly,
-        page,
-        perPage: PAGE_SIZE,
-      })
-      setItems(result.items)
-      setMeta(result.meta)
-    } catch (error) {
-      toast.error('Could not load inventory', {
-        description: errorMessage(error, 'Try again.'),
-      })
-    } finally {
-      setLoading(false)
-    }
-  }, [page, debouncedQuery, kitchenUuid, lowStockOnly])
-
-  useEffect(() => {
-    void loadItems()
-  }, [loadItems])
 
   useEffect(() => {
     const scopedKitchen = form.kitchen_uuid || kitchenUuid || ''
@@ -224,7 +210,7 @@ export function InventoryPage() {
         toast.success('Stock item created')
       }
       setDrawerOpen(false)
-      await loadItems()
+      loadItems()
     } catch (error) {
       toast.error(editing ? 'Could not update item' : 'Could not create item', {
         description: errorMessage(error, 'Check the form and try again.'),
@@ -277,7 +263,7 @@ export function InventoryPage() {
         toast.success('Count updated')
       }
       setActionItem(null)
-      await loadItems()
+      loadItems()
       if (historyItem?.id === actionItem.id) {
         await loadMovements(actionItem, movementPage)
       }
@@ -295,7 +281,7 @@ export function InventoryPage() {
       await updateStockItem(item.id, { is_active: !item.is_active })
       toast.success(item.is_active ? 'Item deactivated' : 'Item activated')
       setDeactivateConfirm(null)
-      await loadItems()
+      loadItems()
     } catch (error) {
       toast.error('Could not update item', {
         description: errorMessage(error, 'Try again.'),
@@ -409,7 +395,6 @@ export function InventoryPage() {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
-              setPage(1)
             }}
             placeholder="Name or slug"
           />
@@ -420,7 +405,6 @@ export function InventoryPage() {
             checked={lowStockOnly}
             onCheckedChange={(checked) => {
               setLowStockOnly(checked)
-              setPage(1)
             }}
             onLabel="On"
             offLabel="Off"

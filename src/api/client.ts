@@ -118,6 +118,7 @@ export async function logoutKitchenSession(): Promise<void> {
 export async function apiGet<T>(
   path: string,
   query?: Record<string, string | number | undefined | null>,
+  options?: { signal?: AbortSignal },
 ): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
   const qs = new URLSearchParams()
   if (query) {
@@ -127,7 +128,7 @@ export async function apiGet<T>(
     }
   }
   const suffix = qs.size > 0 ? `?${qs}` : ''
-  return request<T>(`${path}${suffix}`, { method: 'GET' })
+  return request<T>(`${path}${suffix}`, { method: 'GET', signal: options?.signal })
 }
 
 /** Unauthenticated GET (public share pages). */
@@ -166,9 +167,17 @@ export async function apiDelete<T = null>(
   return request<T>(path, { method: 'DELETE' })
 }
 
+type ApiRequestInit = {
+  method: string
+  json?: unknown
+  auth?: boolean
+  /** Lets a caller cancel a request it no longer needs. */
+  signal?: AbortSignal
+}
+
 async function request<T>(
   path: string,
-  init: { method: string; json?: unknown; auth?: boolean } = { method: 'GET' },
+  init: ApiRequestInit = { method: 'GET' },
 ): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
   if (init.auth !== false) {
     await ensureKitchenSession()
@@ -198,7 +207,7 @@ async function request<T>(
 
 async function requestRaw<T>(
   path: string,
-  init: { method: string; json?: unknown; auth?: boolean } = { method: 'GET' },
+  init: ApiRequestInit = { method: 'GET' },
 ): Promise<{ data: T; meta?: Record<string, unknown>; message: string }> {
   const method = init.method.toUpperCase()
   const headers: Record<string, string> = {
@@ -220,6 +229,7 @@ async function requestRaw<T>(
     headers,
     credentials: 'include',
     body: init.json !== undefined ? JSON.stringify(init.json) : undefined,
+    signal: init.signal,
   })
 
   let envelope: ApiEnvelope<T> | null

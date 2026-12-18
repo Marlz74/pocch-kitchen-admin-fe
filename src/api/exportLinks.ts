@@ -74,11 +74,16 @@ export type PublicSalesSummary = {
 export async function fetchExportLinks(query?: {
   page?: number
   perPage?: number
+  signal?: AbortSignal
 }): Promise<Paginated<SalesExportLink>> {
-  const res = await apiGet<SalesExportLink[]>('/export-links', {
-    page: query?.page,
-    per_page: query?.perPage,
-  })
+  const res = await apiGet<SalesExportLink[]>(
+    '/export-links',
+    {
+      page: query?.page,
+      per_page: query?.perPage,
+    },
+    { signal: query?.signal },
+  )
   return {
     items: res.data,
     meta: mapPageMeta(res.meta, res.data.length, query?.perPage ?? 20),

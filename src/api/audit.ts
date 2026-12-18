@@ -28,15 +28,20 @@ export async function fetchAuditLogs(params: {
   search?: string
   page?: number
   perPage?: number
+  signal?: AbortSignal
 }): Promise<Paginated<AuditLog>> {
   const perPage = params.perPage ?? 20
-  const { data, meta } = await apiGet<AuditLog[]>('/audit-logs', {
-    action: params.action,
-    subject_type: params.subject_type,
-    search: params.search,
-    page: params.page,
-    per_page: perPage,
-  })
+  const { data, meta } = await apiGet<AuditLog[]>(
+    '/audit-logs',
+    {
+      action: params.action,
+      subject_type: params.subject_type,
+      search: params.search,
+      page: params.page,
+      per_page: perPage,
+    },
+    { signal: params.signal },
+  )
   return {
     items: data,
     meta: mapPageMeta(meta, data.length, perPage),

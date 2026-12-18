@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { fetchAllActiveKitchens } from '../api/organisation'
+import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
 
 export type WorkspaceOption = {
   value: string
@@ -20,6 +20,10 @@ type WorkspaceScopeValue = {
   kitchenLabel: string
   kitchenOptions: WorkspaceOption[]
   kitchenUuid: string | null
+  /** Every active kitchen (loaded once for the whole app). */
+  kitchens: Kitchen[]
+  /** False until the kitchen list has been asked for once. */
+  kitchensReady: boolean
   refreshKitchens: () => Promise<void>
 }
 
@@ -31,6 +35,8 @@ export function WorkspaceScopeProvider({ children }: { children: ReactNode }) {
     { value: 'all', label: 'All kitchens' },
   ])
   const [uuidByCode, setUuidByCode] = useState<Record<string, string>>({})
+  const [kitchens, setKitchens] = useState<Kitchen[]>([])
+  const [kitchensReady, setKitchensReady] = useState(false)
 
   const refreshKitchens = useCallback(async () => {
     try {
@@ -46,6 +52,7 @@ export function WorkspaceScopeProvider({ children }: { children: ReactNode }) {
         }),
       ]
       setUuidByCode(map)
+      setKitchens(rows)
       setKitchenOptions(options)
       setKitchen((current) => {
         if (current === 'all') {
@@ -59,6 +66,8 @@ export function WorkspaceScopeProvider({ children }: { children: ReactNode }) {
       })
     } catch {
       /* keep last good list */
+    } finally {
+      setKitchensReady(true)
     }
   }, [])
 
@@ -77,9 +86,11 @@ export function WorkspaceScopeProvider({ children }: { children: ReactNode }) {
       kitchenOptions,
       kitchenUuid:
         kitchen === 'all' ? null : (uuidByCode[kitchen] ?? null),
+      kitchens,
+      kitchensReady,
       refreshKitchens,
     }
-  }, [kitchen, kitchenOptions, uuidByCode, refreshKitchens])
+  }, [kitchen, kitchenOptions, uuidByCode, kitchens, kitchensReady, refreshKitchens])
 
   return (
     <WorkspaceScopeContext.Provider value={value}>

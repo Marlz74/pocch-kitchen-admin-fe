@@ -32,6 +32,7 @@ import {
   updateOrderStatus,
   type Order,
 } from '../api/orders'
+import { fetchAllPages } from '../api/pagination'
 import {
   fetchKitchenPrintStatus,
   sendKitchenTestPrint,
@@ -53,7 +54,9 @@ import {
 import { printKitchenTicket, printTestTicket } from '../lib/kitchenTicket'
 import { useKitchenOrdersChannel } from '../realtime/useKitchenOrdersChannel'
 
+/** Safety-net refresh: slower when live updates are flowing. */
 const POLL_MS = 30_000
+const LIVE_POLL_MS = 60_000
 const WARN_BEFORE_MS = 5 * 60_000
 const PAGE_TITLE = 'Kitchen screen'
 
@@ -61,6 +64,16 @@ const COOKING = new Set(['preparing', 'pending'])
 
 function currentTime() {
   return Date.now()
+}
+
+/** Put an order on the board, or take it off once it has left the kitchen. */
+function applyOrder(board: Record<string, Order>, order: Order) {
+  if (COOKING.has(order.status) || order.status === 'ready') {
+    board[order.id] = order
+  } else {
+    delete board[order.id]
+  }
+  return board
 }
 
 function isHidden() {
@@ -159,17 +172,15 @@ export function KitchenScreenPage() {
 
   const printQueue = useRef<Promise<void>>(Promise.resolve())
   const inFlight = useRef<Set<string>>(new Set())
+  // Board loads: a newer load wins, and changes that arrive while a load is
+  // running are re-applied on top of its (older) answer.
+  const loadGen = useRef(0)
+  const loadingKitchen = useRef<string | null>(null)
+  const changedDuringLoad = useRef<Map<string, Order>>(new Map())
 
   const upsert = useCallback((order: Order) => {
-    setOrders((current) => {
-      const next = { ...current }
-      if (COOKING.has(order.status) || order.status === 'ready') {
-        next[order.id] = order
-      } else {
-        delete next[order.id]
-      }
-      return next
-    })
+    if (loadingKitchen.current) changedDuringLoad.current.set(order.id, order)
+    setOrders((current) => applyOrder({ ...current }, order))
   }, [])
 
   const stopAlert = useCallback(() => {
@@ -230,26 +241,45 @@ export function KitchenScreenPage() {
 
   const loadBoard = useCallback(async () => {
     if (!kitchenUuid) return
+    // One load at a time per kitchen: skip this poll if one is still running.
+    if (loadingKitchen.current === kitchenUuid) return
+    const gen = ++loadGen.current
+    loadingKitchen.current = kitchenUuid
+    changedDuringLoad.current = new Map()
+    const all = (params: { status?: 'pending' | 'preparing' | 'ready'; unprinted?: boolean }) =>
+      fetchAllPages((page) =>
+        fetchKitchenOrders({ kitchen_uuid: kitchenUuid, ...params, page, perPage: 100 }),
+      )
     try {
       const [preparing, pending, ready, unprinted, printers] = await Promise.all([
-        fetchKitchenOrders({ kitchen_uuid: kitchenUuid, status: 'preparing', perPage: 100 }),
-        fetchKitchenOrders({ kitchen_uuid: kitchenUuid, status: 'pending', perPage: 100 }),
-        fetchKitchenOrders({ kitchen_uuid: kitchenUuid, status: 'ready', perPage: 100 }),
-        fetchKitchenOrders({ kitchen_uuid: kitchenUuid, unprinted: true, perPage: 50 }),
+        all({ status: 'preparing' }),
+        all({ status: 'pending' }),
+        all({ status: 'ready' }),
+        all({ unprinted: true }),
         // Printer health is extra: the board still works if this fails.
         fetchKitchenPrintStatus(kitchenUuid).catch(() => null),
       ])
+      // A newer load (e.g. another kitchen) has taken over.
+      if (gen !== loadGen.current) return
       if (printers) setPrintStatus(printers)
       const next: Record<string, Order> = {}
-      for (const order of [...preparing.items, ...pending.items, ...ready.items]) {
+      for (const order of [...preparing, ...pending, ...ready]) {
         next[order.id] = order
       }
+      // Live updates that landed while we were loading are newer than this answer.
+      for (const order of changedDuringLoad.current.values()) applyOrder(next, order)
       setOrders(next)
       setLoadError(null)
       // Catch up on anything confirmed while this screen was closed or offline.
-      for (const order of unprinted.items) claimAndPrint(order)
+      for (const order of unprinted) claimAndPrint(order)
     } catch (error) {
+      if (gen !== loadGen.current) return
       setLoadError(errorMessage(error, 'Could not load the kitchen queue.'))
+    } finally {
+      if (gen === loadGen.current) {
+        loadingKitchen.current = null
+        changedDuringLoad.current = new Map()
+      }
     }
   }, [kitchenUuid, claimAndPrint])
 
@@ -269,14 +299,23 @@ export function KitchenScreenPage() {
   })
 
   // Load as soon as the kitchen is known, again whenever the live connection
-  // comes back, and every 30 seconds as a safety net.
+  // comes back, and on a timer as a safety net (every minute while live
+  // updates flow, every 30 seconds without them). Hidden screens skip the
+  // timer and catch up as soon as they are shown again.
   useEffect(() => {
     if (!kitchenUuid) return
     const first = window.setTimeout(() => void loadBoard(), 0)
-    const poll = window.setInterval(() => void loadBoard(), POLL_MS)
+    const poll = window.setInterval(() => {
+      if (!isHidden()) void loadBoard()
+    }, live ? LIVE_POLL_MS : POLL_MS)
+    const onVisible = () => {
+      if (!isHidden()) void loadBoard()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       window.clearTimeout(first)
       window.clearInterval(poll)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [kitchenUuid, live, loadBoard])
 
