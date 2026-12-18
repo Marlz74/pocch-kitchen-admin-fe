@@ -246,3 +246,31 @@ async function requestRaw<T>(
     message: envelope.message,
   }
 }
+
+/** Download a file (e.g. a CSV report) with the signed-in session and save it. */
+export async function apiDownload(
+  path: string,
+  query: Record<string, string | number | undefined | null>,
+  filename: string,
+): Promise<void> {
+  await ensureKitchenSession()
+  const qs = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && value !== '') qs.set(key, String(value))
+  }
+  const response = await fetch(`${apiBase}${path}${qs.size ? `?${qs}` : ''}`, {
+    headers: { Accept: 'text/csv, application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    credentials: 'include',
+  })
+  if (!response.ok) {
+    throw new ApiError(`Download failed (${response.status})`, response.status)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

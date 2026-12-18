@@ -4,6 +4,7 @@ import { RequirePermission } from './components/layout/RequirePermission'
 import { Toaster } from './components/ui'
 import { DashboardPage } from './pages/DashboardPage'
 import { KitchenHistoryPage } from './pages/KitchenHistoryPage'
+import { KitchenStorePage } from './pages/KitchenStorePage'
 import { KitchenScreenPage } from './pages/KitchenScreenPage'
 import { AuthCallbackPage } from './pages/AuthCallbackPage'
 import { LoginPage } from './pages/LoginPage'
@@ -46,6 +47,14 @@ export default function App() {
         </Route>
 
         <Route element={<AppShell />}>
+          <Route
+            path="/kitchen/store"
+            element={
+              <RequirePermission permission={['store.view', 'store.production', 'store.manage']}>
+                <KitchenStorePage />
+              </RequirePermission>
+            }
+          />
           <Route
             path="/kitchen/history"
             element={

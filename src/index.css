@@ -113,6 +113,14 @@
     box-sizing: border-box;
   }
 
+  /* Native checkboxes, radios and sliders in the brand pink, not browser blue. */
+  input[type='checkbox'],
+  input[type='radio'],
+  input[type='range'],
+  progress {
+    accent-color: var(--brand);
+  }
+
   html {
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;

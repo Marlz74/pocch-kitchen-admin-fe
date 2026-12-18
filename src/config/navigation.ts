@@ -4,6 +4,7 @@ import {
   ClipboardList,
   ChefHat,
   History,
+  Warehouse,
   UtensilsCrossed,
   Percent,
   Package,
@@ -90,6 +91,12 @@ export const navSections: NavSection[] = [
         icon: History,
         permission: 'kitchen.reports',
       },
+      {
+        to: '/kitchen/store',
+        label: 'Kitchen store',
+        icon: Warehouse,
+        permission: ['store.view', 'store.production', 'store.manage'],
+      },
     ],
   },
   {
@@ -104,7 +111,7 @@ export const navSections: NavSection[] = [
       },
       {
         to: '/inventory',
-        label: 'Inventory',
+        label: 'Coffee shop stock',
         icon: Boxes,
         permission: 'inventory.manage',
       },
@@ -129,8 +136,8 @@ export const navSections: NavSection[] = [
     ],
   },
   {
-    id: 'money',
-    label: 'Money',
+    id: 'finance',
+    label: 'Finance & reports',
     items: [
       {
         to: '/finance',

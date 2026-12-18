@@ -392,7 +392,7 @@ export function InventoryPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Inventory"
+        title="Coffee shop stock"
         description="Track what you have left. Connect a menu meal so each sale reduces stock automatically."
         actions={
           <Button onClick={openCreate}>
