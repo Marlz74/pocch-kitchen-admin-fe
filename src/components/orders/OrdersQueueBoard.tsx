@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { toast } from 'sonner'
-import { ApiError } from '../../api/client'
 import {
   confirmBankTransferPayment,
   fetchOrders,
@@ -30,6 +29,7 @@ import { OrderQueueCard } from './OrderQueueCard'
 import { ConfirmDialog } from '../patterns/ConfirmDialog'
 import { EmptyState } from '../patterns/EmptyState'
 import { formatNaira } from '../../lib/money'
+import { errorMessage } from '../../lib/errors'
 
 const COLUMN_PAGE_SIZE = 12
 
@@ -49,12 +49,6 @@ function emptyColumn(): ColumnState {
     loading: true,
     loadingMore: false,
   }
-}
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
 }
 
 function matchesBoardFilters(
@@ -117,18 +111,20 @@ export function OrdersQueueBoard({
   )
 
   const loadColumn = useCallback(
-    async (status: BoardStatus, page: number, append: boolean) => {
+    async (status: BoardStatus, page: number, append: boolean, gen: number) => {
+      // A newer load (kitchen/search/filter change) supersedes this one.
+      const isStale = () => gen !== loadGen.current
       setColumn(status, append ? { loadingMore: true } : { loading: true })
       try {
-        // Preparing also absorbs legacy `pending` rows.
-        if (status === 'preparing' && !append) {
+        // Preparing also absorbs legacy `pending` rows, on every page.
+        if (status === 'preparing') {
           const [preparing, pending] = await Promise.all([
             fetchOrders({
               kitchen_uuid: kitchenUuid,
               status: 'preparing',
               search: search || undefined,
               channel,
-              page: 1,
+              page,
               perPage: COLUMN_PAGE_SIZE,
             }),
             fetchOrders({
@@ -136,24 +132,28 @@ export function OrdersQueueBoard({
               status: 'pending',
               search: search || undefined,
               channel,
-              page: 1,
+              page,
               perPage: COLUMN_PAGE_SIZE,
             }),
           ])
-          const byId = new Map<string, Order>()
-          for (const row of [...pending.items, ...preparing.items]) {
-            byId.set(row.id, row)
-          }
-          const items = [...byId.values()]
-          setColumn(status, {
-            items,
-            meta: {
-              ...preparing.meta,
-              total: preparing.meta.total + pending.meta.total,
-            },
-            page: 1,
-            loading: false,
-            loadingMore: false,
+          if (isStale()) return
+          setColumn(status, (prev) => {
+            const byId = new Map<string, Order>()
+            const base = append ? prev.items : []
+            for (const row of [...base, ...pending.items, ...preparing.items]) {
+              byId.set(row.id, row)
+            }
+            return {
+              items: [...byId.values()],
+              meta: {
+                ...preparing.meta,
+                total: preparing.meta.total + pending.meta.total,
+                lastPage: Math.max(preparing.meta.lastPage, pending.meta.lastPage),
+              },
+              page,
+              loading: false,
+              loadingMore: false,
+            }
           })
           return
         }
@@ -167,6 +167,7 @@ export function OrdersQueueBoard({
           page,
           perPage: COLUMN_PAGE_SIZE,
         })
+        if (isStale()) return
         setColumn(status, (prev) => ({
           items: append ? [...prev.items, ...result.items] : result.items,
           meta: result.meta,
@@ -175,6 +176,7 @@ export function OrdersQueueBoard({
           loadingMore: false,
         }))
       } catch (error) {
+        if (isStale()) return
         setColumn(status, { loading: false, loadingMore: false })
         toast.error('Could not load board column', {
           description: errorMessage(error, 'Try again.'),
@@ -192,12 +194,9 @@ export function OrdersQueueBoard({
       ready: emptyColumn(),
       completed: emptyColumn(),
     })
-    void (async () => {
-      await Promise.all(
-        BOARD_COLUMNS.map((col) => loadColumn(col.id, 1, false)),
-      )
-      if (gen !== loadGen.current) return
-    })()
+    for (const col of BOARD_COLUMNS) {
+      void loadColumn(col.id, 1, false, gen)
+    }
   }, [kitchenUuid, search, channel, loadColumn, reloadToken])
 
   function removeOrderFromBoard(orderId: string) {
@@ -479,7 +478,7 @@ export function OrdersQueueBoard({
                       disabled={state.loadingMore || state.loading}
                       onVisible={() => {
                         if (state.loadingMore || state.loading) return
-                        void loadColumn(col.id, state.page + 1, true)
+                        void loadColumn(col.id, state.page + 1, true, loadGen.current)
                       }}
                     />
                   ) : null}
@@ -533,7 +532,10 @@ function ColumnSentinel({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const onVisibleRef = useRef(onVisible)
-  onVisibleRef.current = onVisible
+  // Keep the latest callback without re-subscribing.
+  useEffect(() => {
+    onVisibleRef.current = onVisible
+  })
 
   useEffect(() => {
     const node = ref.current

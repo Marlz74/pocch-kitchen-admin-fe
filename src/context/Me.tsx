@@ -13,6 +13,10 @@ type MeContextValue = {
   me: MeUser | null
   loading: boolean
   hasPermission: (key: string) => boolean
+  /** True when the user has any one of the keys. */
+  hasAnyPermission: (keys: string | string[]) => boolean
+  /** System admin: skips every permission check and alone hands out Admin roles. */
+  isSystemAdmin: boolean
   canAccessAdminPortal: boolean
   refresh: () => Promise<void>
 }
@@ -40,10 +44,15 @@ export function MeProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<MeContextValue>(() => {
     const keys = new Set(me?.permission_keys ?? [])
+    const isSystemAdmin = Boolean(me?.is_system_admin)
+    const hasPermission = (key: string) => isSystemAdmin || keys.has(key)
     return {
       me,
       loading,
-      hasPermission: (key: string) => keys.has(key),
+      hasPermission,
+      hasAnyPermission: (wanted: string | string[]) =>
+        (Array.isArray(wanted) ? wanted : [wanted]).some(hasPermission),
+      isSystemAdmin,
       canAccessAdminPortal: Boolean(me?.can_access_admin_portal),
       refresh,
     }
@@ -52,6 +61,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
   return <MeContext.Provider value={value}>{children}</MeContext.Provider>
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook lives beside its provider
 export function useMe() {
   const value = useContext(MeContext)
   if (!value) {

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import {
   fetchFinanceDashboard,
   fetchPaymentIssues,
@@ -9,7 +8,7 @@ import {
   type PaymentIssue,
   type WalletLiability,
 } from '../api/finance'
-import { verifyOrderPayment } from '../api/orders'
+import { confirmPackPayment } from '../api/orders'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable } from '../components/patterns/DataTable'
@@ -24,6 +23,8 @@ import { Badge, Button, DateRangeFilter, Input, type DateRangeValue } from '../c
 import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
 import { formatNaira } from '../lib/money'
+import { localIsoDate } from '../lib/dates'
+import { errorMessage } from '../lib/errors'
 
 function formatIssueTime(value: string | null | undefined) {
   if (!value) return '—'
@@ -32,14 +33,8 @@ function formatIssueTime(value: string | null | undefined) {
   return date.toLocaleString()
 }
 
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
-
 function isoDate(d: Date) {
-  return d.toISOString().slice(0, 10)
+  return localIsoDate(d)
 }
 
 function rangeBounds(range: DateRangeValue): { from: string; to: string } {
@@ -160,14 +155,12 @@ export function FinancePage() {
     if (!reference) return
     setVerifyBusyRef(reference)
     try {
-      const result = await verifyOrderPayment(reference)
+      const result = await confirmPackPayment(reference)
       setConfirmIssue(null)
       setDetailIssue(null)
       toast.success(
         result.payment.status === 'success'
-          ? issue.issue === 'pack_transfer_awaiting'
-            ? 'Pack payment confirmed · staff notified'
-            : 'Payment confirmed'
+          ? 'Pack payment confirmed · staff notified'
           : `Payment status: ${result.payment.status ?? 'unknown'}`,
       )
       await loadPaymentIssues()
@@ -508,7 +501,9 @@ export function FinancePage() {
             </dl>
 
             <div className="flex flex-col gap-2">
-              {canVerifyPayment ? (
+              {/* Only pack transfers are confirmed here; order transfers are confirmed on the order. */}
+              {canVerifyPayment &&
+              detailIssue.issue === 'pack_transfer_awaiting' ? (
                 <Button
                   type="button"
                   className="h-11 w-full rounded-full"
@@ -517,9 +512,7 @@ export function FinancePage() {
                 >
                   {verifyBusyRef === detailIssue.payment.reference
                     ? 'Confirming…'
-                    : detailIssue.issue === 'pack_transfer_awaiting'
-                      ? 'Confirm payment'
-                      : 'Verify payment'}
+                    : 'Confirm payment'}
                 </Button>
               ) : null}
               {detailIssue.order?.id ? (

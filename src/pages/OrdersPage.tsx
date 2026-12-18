@@ -2,14 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
 import {
   fetchOrder,
   fetchOrders,
   confirmBankTransferPayment,
   updateOrderStatus,
-  verifyOrderPayment,
   type Order,
   type OrderPayment,
 } from '../api/orders'
@@ -35,19 +33,8 @@ import {
   type OrderChannelFilter,
 } from '../lib/orderChannels'
 import { allowedTransitions, canTransitionTo } from '../lib/orderStatus'
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
-
-function formatOrderTime(iso: string) {
-  return new Intl.DateTimeFormat('en-NG', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(iso))
-}
+import { errorMessage } from '../lib/errors'
+import { formatDateTime } from '../lib/dates'
 
 function itemsSummary(order: Order) {
   return order.items
@@ -99,13 +86,18 @@ const HISTORY_CHIPS = [
 
 type Tab = 'queue' | 'history' | 'counter'
 
+function tabFromParam(value: string | null): Tab {
+  return value === 'history' || value === 'counter' ? value : 'queue'
+}
+
 export function OrdersPage() {
   const { kitchen: workspaceKitchen, kitchenLabel } = useWorkspaceScope()
   const { hasPermission } = useMe()
   const canVerifyPayment = hasPermission('payments.verify')
   const [searchParams, setSearchParams] = useSearchParams()
   const focusOrderId = searchParams.get('focus')
-  const [tab, setTab] = useState<Tab>('queue')
+  // `?tab=` lets other pages (e.g. Finance) deep-link into a tab.
+  const [tab, setTab] = useState<Tab>(() => tabFromParam(searchParams.get('tab')))
   const [kitchens, setKitchens] = useState<Kitchen[]>([])
   const [orders, setOrders] = useState<Order[]>([])
   const [meta, setMeta] = useState<PageMeta>(emptyPageMeta(PAGE_SIZE))
@@ -122,6 +114,7 @@ export function OrdersPage() {
   const [verifyBusy, setVerifyBusy] = useState(false)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [confirmCancel, setConfirmCancel] = useState<Order | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
   const [confirmPayment, setConfirmPayment] = useState<Order | null>(null)
 
   const kitchenUuid = useMemo(() => {
@@ -264,20 +257,30 @@ export function OrdersPage() {
     void onStatus(order, status)
   }
 
-  async function onStatus(order: Order, status: string) {
+  function requestCancel(order: Order) {
+    setCancelReason('')
+    setConfirmCancel(order)
+  }
+
+  async function onStatus(order: Order, status: string, reason?: string) {
     setStatusBusyId(order.id)
     const confirmingPayment =
       order.status === 'awaiting_approval' && status === 'preparing'
     try {
       const updated = confirmingPayment
         ? await confirmBankTransferPayment(order.id)
-        : await updateOrderStatus(order.id, status)
+        : await updateOrderStatus(order.id, status, reason)
       setSelectedOrder((current) =>
         current?.id === updated.id ? updated : current,
       )
       if (status === 'cancelled') {
-        toast.success('Order cancelled')
+        toast.success(
+          updated.refund?.amount_kobo
+            ? `Order cancelled · ${formatNaira(updated.refund.amount_kobo)} refunded to wallet`
+            : 'Order cancelled',
+        )
         setConfirmCancel(null)
+        setCancelReason('')
         setSelectedOrder(null)
       } else if (confirmingPayment) {
         toast.success('Payment confirmed')
@@ -303,48 +306,20 @@ export function OrdersPage() {
   }
 
   function requestVerifyPayment(order: Order) {
-    if (
-      order.channel === 'bank_transfer' ||
-      order.status === 'awaiting_approval'
-    ) {
-      setConfirmPayment(order)
-      return
-    }
-    void onVerifyPayment(order)
+    if (order.status === 'awaiting_approval') setConfirmPayment(order)
   }
 
+  /** An admin confirms by hand that the transfer is in the kitchen account. */
   async function onVerifyPayment(order: Order) {
     setVerifyBusy(true)
     try {
-      if (
-        order.channel === 'bank_transfer' ||
-        order.status === 'awaiting_approval'
-      ) {
-        const updated = await confirmBankTransferPayment(order.id)
-        setSelectedOrder(updated)
-        setOrders((current) =>
-          current.map((row) => (row.id === updated.id ? updated : row)),
-        )
-        setConfirmPayment(null)
-        toast.success('Payment confirmed')
-      } else {
-        const reference = order.payment?.reference ?? order.payment_reference
-        if (!reference) return
-        const result = await verifyOrderPayment(reference)
-        if (result.order) {
-          setSelectedOrder(result.order)
-          setOrders((current) =>
-            current.map((row) =>
-              row.id === result.order?.id ? result.order : row,
-            ),
-          )
-        }
-        toast.success(
-          result.payment.status === 'success'
-            ? 'Payment confirmed with provider'
-            : `Payment status: ${result.payment.status ?? 'unknown'}`,
-        )
-      }
+      const updated = await confirmBankTransferPayment(order.id)
+      setSelectedOrder(updated)
+      setOrders((current) =>
+        current.map((row) => (row.id === updated.id ? updated : row)),
+      )
+      setConfirmPayment(null)
+      toast.success('Payment confirmed')
       if (tab === 'queue') {
         setBoardReloadToken((token) => token + 1)
       } else if (tab === 'history' && kitchenUuid) {
@@ -541,7 +516,7 @@ export function OrdersPage() {
                                   {order.customer_phone
                                     ? ` · ${order.customer_phone}`
                                     : ''}{' '}
-                                  · {formatOrderTime(order.ordered_at)}
+                                  · {formatDateTime(order.ordered_at)}
                                 </p>
                                 <p className="mt-1 line-clamp-2 text-sm text-ink">
                                   {itemsSummary(order)}
@@ -607,7 +582,7 @@ export function OrdersPage() {
         showActions={tab === 'queue'}
         onClose={() => setSelectedOrder(null)}
         onAdvance={(order, status) => requestStatus(order, status)}
-        onCancelRequest={(order) => setConfirmCancel(order)}
+        onCancelRequest={requestCancel}
         onVerifyPayment={(order) => requestVerifyPayment(order)}
       />
 
@@ -615,21 +590,47 @@ export function OrdersPage() {
         open={confirmCancel != null}
         title="Cancel this order?"
         description={
-          confirmCancel
-            ? `${confirmCancel.order_number} will be marked cancelled. This cannot be undone from the queue.`
-            : null
+          confirmCancel ? (
+            <>
+              {confirmCancel.order_number} will be marked cancelled. This cannot be
+              undone.
+              {confirmCancel.buyer_type === 'staff' &&
+              !['awaiting_payment', 'awaiting_approval'].includes(confirmCancel.status)
+                ? ` ${formatNaira(confirmCancel.total_kobo)} goes back to the staff member's wallet.`
+                : null}
+            </>
+          ) : null
         }
         confirmLabel="Cancel order"
         cancelLabel="Keep order"
         tone="danger"
         busy={statusBusyId === confirmCancel?.id}
+        confirmDisabled={cancelReason.trim().length < 3}
         onCancel={() => {
           if (statusBusyId == null) setConfirmCancel(null)
         }}
         onConfirm={() => {
-          if (confirmCancel) void onStatus(confirmCancel, 'cancelled')
+          if (confirmCancel && cancelReason.trim().length >= 3) {
+            void onStatus(confirmCancel, 'cancelled', cancelReason.trim())
+          }
         }}
-      />
+      >
+        <label className="block text-sm font-medium text-ink">
+          Reason
+          <textarea
+            value={cancelReason}
+            onChange={(event) => setCancelReason(event.target.value)}
+            rows={2}
+            maxLength={500}
+            required
+            className="mt-1.5 min-h-[2.75rem] w-full rounded-xl border border-border bg-canvas px-3 py-2 text-sm font-normal outline-none focus:border-brand"
+            placeholder="e.g. Meal ran out"
+          />
+        </label>
+        <p className="mt-1 text-xs text-ink-muted">
+          The staff member sees this reason.
+        </p>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmPayment != null}
@@ -713,7 +714,7 @@ function OrderPaymentPanel({
           <p className="mt-0.5 text-xs text-ink-muted">
             {isBankTransfer
               ? 'Staff bank transfer — confirm before preparing'
-              : 'Provider status for this order'}
+              : 'Payment record for this order'}
           </p>
         </div>
         {canVerify && needsBankConfirm ? (
@@ -724,19 +725,6 @@ function OrderPaymentPanel({
             onClick={() => onVerify(order)}
           >
             {verifyBusy ? 'Confirming…' : 'Confirm payment'}
-          </Button>
-        ) : null}
-        {canVerify &&
-        !isBankTransfer &&
-        (payment?.reference || order.payment_reference) ? (
-          <Button
-            type="button"
-            variant="secondary"
-            className="h-9 rounded-xl px-3 text-xs"
-            disabled={verifyBusy}
-            onClick={() => onVerify(order)}
-          >
-            {verifyBusy ? 'Verifying…' : 'Verify with provider'}
           </Button>
         ) : null}
       </div>
@@ -768,10 +756,21 @@ function OrderPaymentPanel({
             </dd>
           </div>
           {order.payment_declared_at ? (
-            <div className="sm:col-span-2">
+            <div>
               <dt className="text-xs text-ink-muted">Claimed paid</dt>
               <dd className="font-medium text-ink">
-                {formatOrderTime(order.payment_declared_at)}
+                {formatDateTime(order.payment_declared_at)}
+              </dd>
+            </div>
+          ) : null}
+          {order.payment_verified_at ? (
+            <div>
+              <dt className="text-xs text-ink-muted">Confirmed</dt>
+              <dd className="font-medium text-ink">
+                {formatDateTime(order.payment_verified_at)}
+                {order.payment_verified_by_name
+                  ? ` · ${order.payment_verified_by_name}`
+                  : ''}
               </dd>
             </div>
           ) : null}
@@ -817,13 +816,13 @@ function OrderPaymentPanel({
                 <div>
                   <dt className="inline">Created · </dt>
                   <dd className="inline text-ink">
-                    {row.created_at ? formatOrderTime(row.created_at) : '—'}
+                    {row.created_at ? formatDateTime(row.created_at) : '—'}
                   </dd>
                 </div>
                 <div>
                   <dt className="inline">Paid · </dt>
                   <dd className="inline text-ink">
-                    {row.paid_at ? formatOrderTime(row.paid_at) : '—'}
+                    {row.paid_at ? formatDateTime(row.paid_at) : '—'}
                   </dd>
                 </div>
               </dl>
@@ -895,14 +894,14 @@ function OrderDetailDrawer({
             <div>
               <dt className="text-ink-muted">Ordered</dt>
               <dd className="mt-0.5 font-medium text-ink">
-                {formatOrderTime(order.ordered_at)}
+                {formatDateTime(order.ordered_at)}
               </dd>
             </div>
             <div>
               <dt className="text-ink-muted">Completed</dt>
               <dd className="mt-0.5 font-medium text-ink">
                 {order.completed_at
-                  ? formatOrderTime(order.completed_at)
+                  ? formatDateTime(order.completed_at)
                   : '—'}
               </dd>
             </div>
@@ -945,14 +944,22 @@ function OrderDetailDrawer({
             </div>
           </div>
 
-          {order.refund ? (
+          {order.status === 'cancelled' ? (
             <div className="rounded-xl border border-border bg-canvas/60 px-3 py-3">
-              <h3 className="text-sm font-semibold text-ink">Refund</h3>
+              <h3 className="text-sm font-semibold text-ink">Cancelled</h3>
               <p className="mt-1 text-sm text-ink-muted">
-                {order.refund.status_label ?? order.refund.status}
-                {order.refund.method_label
-                  ? ` · ${order.refund.method_label}`
-                  : ''}
+                {order.cancellation_reason ?? 'No reason recorded.'}
+              </p>
+              {order.cancelled_at ? (
+                <p className="mt-1 text-xs text-ink-muted">
+                  {formatDateTime(order.cancelled_at)}
+                  {order.cancelled_by_name ? ` · ${order.cancelled_by_name}` : ''}
+                </p>
+              ) : null}
+              <p className="mt-2 text-sm text-ink">
+                {order.refund
+                  ? `${formatNaira(order.refund.amount_kobo)} refunded to the staff wallet`
+                  : 'No refund'}
               </p>
             </div>
           ) : null}

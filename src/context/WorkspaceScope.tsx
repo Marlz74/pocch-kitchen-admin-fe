@@ -88,6 +88,7 @@ export function WorkspaceScopeProvider({ children }: { children: ReactNode }) {
   )
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook lives beside its provider
 export function useWorkspaceScope() {
   const context = useContext(WorkspaceScopeContext)
   if (!context) {

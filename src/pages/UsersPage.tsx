@@ -14,9 +14,12 @@ import {
 } from '../api/access'
 import { fetchVisitors } from '../api/customers'
 import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
-import { ApiError } from '../api/client'
+import { useMe } from '../context/Me'
 import { useNotifications } from '../context/Notifications'
-import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
+import {
+  DataTable,
+  type DataTableColumn,
+} from '../components/patterns/DataTable'
 import { PageHeader } from '../components/patterns/PageHeader'
 import { Pagination } from '../components/patterns/Pagination'
 import { Drawer } from '../components/patterns/Drawer'
@@ -26,6 +29,7 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input, Select } from '../components/ui'
 import {
+  isProtectedRole,
   isStaffUser,
   isVisitorUser,
   roleBadgeTone,
@@ -38,6 +42,7 @@ import {
   type VisitorRecord,
 } from '../data/access'
 import { cn } from '../lib/cn'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 8
 
@@ -92,14 +97,9 @@ function TypeChip({ type }: { type: UserType }) {
   )
 }
 
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
-
 export function UsersPage() {
   const { upsert } = useNotifications()
+  const { isSystemAdmin } = useMe()
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [syncBanner, setSyncBanner] = useState<string | null>(null)
@@ -177,7 +177,10 @@ export function UsersPage() {
           setUsers([])
           setTotal(0)
           toast.error('Could not load staff', {
-            description: errorMessage(error, 'Something went wrong. Try again.'),
+            description: errorMessage(
+              error,
+              'Something went wrong. Try again.',
+            ),
           })
         })
         .finally(() => {
@@ -200,7 +203,10 @@ export function UsersPage() {
           setVisitors([])
           setVisitorTotal(0)
           toast.error('Could not load visitors', {
-            description: errorMessage(error, 'Something went wrong. Try again.'),
+            description: errorMessage(
+              error,
+              'Something went wrong. Try again.',
+            ),
           })
         })
         .finally(() => {
@@ -250,8 +256,7 @@ export function UsersPage() {
 
   const selected = directory.find((user) => user.id === selectedId) ?? null
   const selectedStaff = selected && isStaffUser(selected) ? selected : null
-  const selectedVisitor =
-    selected && isVisitorUser(selected) ? selected : null
+  const selectedVisitor = selected && isVisitorUser(selected) ? selected : null
 
   const columns = useMemo<DataTableColumn<DirectoryUser>[]>(() => {
     const userColumn: DataTableColumn<DirectoryUser> = {
@@ -317,9 +322,7 @@ export function UsersPage() {
           header: 'Last login',
           className: 'whitespace-nowrap text-ink-muted',
           cell: (user) =>
-            isStaffUser(user)
-              ? (user.lastLoginAt ?? 'Never signed in')
-              : '—',
+            isStaffUser(user) ? (user.lastLoginAt ?? 'Never signed in') : '—',
         },
       ]
     }
@@ -353,9 +356,7 @@ export function UsersPage() {
         header: 'Last order',
         className: 'whitespace-nowrap text-ink-muted',
         cell: (user) =>
-          isVisitorUser(user)
-            ? (user.lastOrderAt ?? 'No orders yet')
-            : '—',
+          isVisitorUser(user) ? (user.lastOrderAt ?? 'No orders yet') : '—',
       },
     ]
   }, [segment])
@@ -364,7 +365,11 @@ export function UsersPage() {
     setSelectedId(user.id)
     if (isStaffUser(user)) {
       const first = user.roles[0]
-      setDraftRoleSlug(first?.roleSlug ?? 'staff')
+      setDraftRoleSlug(
+        first && (isSystemAdmin || !isProtectedRole(first.roleSlug))
+          ? first.roleSlug
+          : 'staff',
+      )
       setDraftScope(first?.scopeType ?? 'global')
       setDraftKitchenUuid(first?.kitchenId || kitchens[0]?.id || '')
     }
@@ -377,7 +382,10 @@ export function UsersPage() {
   }
 
   function publishSyncNotification(
-    result: Pick<StaffSyncResult, 'id' | 'status' | 'created' | 'updated' | 'deactivated' | 'error_message'>,
+    result: Pick<
+      StaffSyncResult,
+      'id' | 'status' | 'created' | 'updated' | 'deactivated' | 'error_message'
+    >,
   ) {
     if (result.status === 'queued' || result.status === 'running') {
       upsert({
@@ -396,7 +404,9 @@ export function UsersPage() {
       upsert({
         id: `staff-sync-${result.id}`,
         title: 'Staff update failed',
-        body: result.error_message || 'Could not refresh the staff list. Try again.',
+        body:
+          result.error_message ||
+          'Could not refresh the staff list. Try again.',
         time: 'Just now',
         read: false,
         href: '/users',
@@ -480,8 +490,7 @@ export function UsersPage() {
       const next = await assignUserRole(selectedStaff.id, {
         roleKey: role.slug,
         scopeType: draftScope as 'global' | 'kitchen',
-        kitchenUuid:
-          draftScope === 'kitchen' ? draftKitchenUuid : undefined,
+        kitchenUuid: draftScope === 'kitchen' ? draftKitchenUuid : undefined,
       })
       replaceUser(next)
       toast.success('Role updated', {
@@ -615,7 +624,9 @@ export function UsersPage() {
                   <span
                     className={cn(
                       'rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
-                      active ? 'bg-white/15 text-white' : 'bg-canvas text-ink-faint',
+                      active
+                        ? 'bg-white/15 text-white'
+                        : 'bg-canvas text-ink-faint',
                     )}
                   >
                     {item.count}
@@ -664,9 +675,7 @@ export function UsersPage() {
           {tableRows.length === 0 ? (
             <EmptyState
               title={
-                segment === 'visitor'
-                  ? 'No visitors found'
-                  : 'No staff found'
+                segment === 'visitor' ? 'No visitors found' : 'No staff found'
               }
               description={
                 segment === 'visitor'
@@ -707,11 +716,7 @@ export function UsersPage() {
 
       <Drawer
         open={Boolean(selected)}
-        title={
-          selected
-            ? `${selected.firstName} ${selected.lastName}`
-            : 'User'
-        }
+        title={selected ? `${selected.firstName} ${selected.lastName}` : 'User'}
         description={
           selectedStaff
             ? `${selectedStaff.jobTitle} · ${selectedStaff.department}. Access comes from assigned roles.`
@@ -725,6 +730,7 @@ export function UsersPage() {
           <StaffDrawerBody
             user={selectedStaff}
             roles={roles}
+            canManageAdmins={isSystemAdmin}
             kitchens={kitchens}
             draftRoleSlug={draftRoleSlug}
             draftScope={draftScope}
@@ -742,7 +748,9 @@ export function UsersPage() {
             }
           />
         ) : null}
-        {selectedVisitor ? <VisitorDrawerBody visitor={selectedVisitor} /> : null}
+        {selectedVisitor ? (
+          <VisitorDrawerBody visitor={selectedVisitor} />
+        ) : null}
       </Drawer>
 
       <ConfirmDialog
@@ -802,9 +810,12 @@ function StaffDrawerBody({
   onAssignRole,
   onRevokeRole,
   onStatusChange,
+  canManageAdmins,
 }: {
   user: AdminUser
   roles: AccessRole[]
+  /** Only a System admin gives or removes Admin and System admin, or suspends their holders. */
+  canManageAdmins: boolean
   kitchens: Kitchen[]
   draftRoleSlug: string
   draftScope: string
@@ -817,6 +828,14 @@ function StaffDrawerBody({
   onRevokeRole: (assignment: UserRoleAssignment) => void
   onStatusChange: (next: UserStatus) => void
 }) {
+  const holdsAdminRole = user.roles.some((role) =>
+    isProtectedRole(role.roleSlug),
+  )
+  const lockedByAdminRole = holdsAdminRole && !canManageAdmins
+  const assignable = roles.filter(
+    (role) => canManageAdmins || !isProtectedRole(role.slug),
+  )
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
@@ -875,15 +894,17 @@ function StaffDrawerBody({
                       {role.scopeLabel}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-muted transition hover:bg-danger-muted hover:text-danger"
-                    aria-label={`Remove ${role.roleName}`}
-                    disabled={saving}
-                    onClick={() => onRevokeRole(role)}
-                  >
-                    <X className="size-4" aria-hidden />
-                  </button>
+                  {canManageAdmins || !isProtectedRole(role.roleSlug) ? (
+                    <button
+                      type="button"
+                      className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-muted transition hover:bg-danger-muted hover:text-danger"
+                      aria-label={`Remove ${role.roleName}`}
+                      disabled={saving}
+                      onClick={() => onRevokeRole(role)}
+                    >
+                      <X className="size-4" aria-hidden />
+                    </button>
+                  ) : null}
                 </div>
               </li>
             ))
@@ -896,7 +917,7 @@ function StaffDrawerBody({
         <Select
           label="Role"
           value={draftRoleSlug}
-          options={roles.map((role) => ({
+          options={assignable.map((role) => ({
             value: role.slug,
             label: role.name,
           }))}
@@ -935,40 +956,47 @@ function StaffDrawerBody({
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-        {user.status !== 'suspended' ? (
-          <Button
-            type="button"
-            variant="secondary"
-            className="rounded-xl"
-            disabled={saving}
-            onClick={() => onStatusChange('suspended')}
-          >
-            Suspend
-          </Button>
-        ) : null}
-        {user.status !== 'active' ? (
-          <Button
-            type="button"
-            variant="secondary"
-            className="rounded-xl"
-            disabled={saving}
-            onClick={() => onStatusChange('active')}
-          >
-            Reactivate
-          </Button>
-        ) : null}
-        {user.status !== 'deactivated' ? (
-          <Button
-            type="button"
-            className="rounded-xl bg-danger hover:bg-[color-mix(in_srgb,var(--danger)_86%,#222)]"
-            disabled={saving}
-            onClick={() => onStatusChange('deactivated')}
-          >
-            Deactivate
-          </Button>
-        ) : null}
-      </div>
+      {lockedByAdminRole ? (
+        <p className="border-t border-border pt-4 text-sm text-ink-muted">
+          This person is an Admin. Only a System admin can change their roles or
+          suspend them.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+          {user.status !== 'suspended' ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="rounded-xl"
+              disabled={saving}
+              onClick={() => onStatusChange('suspended')}
+            >
+              Suspend
+            </Button>
+          ) : null}
+          {user.status !== 'active' ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="rounded-xl"
+              disabled={saving}
+              onClick={() => onStatusChange('active')}
+            >
+              Reactivate
+            </Button>
+          ) : null}
+          {user.status !== 'deactivated' ? (
+            <Button
+              type="button"
+              className="rounded-xl bg-danger hover:bg-[color-mix(in_srgb,var(--danger)_86%,#222)]"
+              disabled={saving}
+              onClick={() => onStatusChange('deactivated')}
+            >
+              Deactivate
+            </Button>
+          ) : null}
+        </div>
+      )}
     </div>
   )
 }

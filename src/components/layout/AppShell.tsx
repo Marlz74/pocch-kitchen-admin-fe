@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Menu, X, LogOut } from 'lucide-react'
+import { ChevronRight, Menu, X, LogOut } from 'lucide-react'
 import {
   NavLink,
   Navigate,
@@ -21,17 +21,53 @@ import { NotificationBell } from '../patterns/NotificationBell'
 import { WorkspaceScopeControls } from './WorkspaceScopeControls'
 import { cn } from '../../lib/cn'
 
+/** More groups than this and the sidebar folds them. */
+const FOLD_AFTER_GROUPS = 4
+const NAV_OPEN_KEY = 'pocch.nav.open'
+
+function readOpenGroups(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(NAV_OPEN_KEY) ?? '{}') as Record<string, boolean>
+  } catch {
+    return {}
+  }
+}
+
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
-  const { hasPermission, loading } = useMe()
+  const { hasAnyPermission, loading } = useMe()
+  const { pathname } = useLocation()
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(readOpenGroups)
 
   const sections = navSections
     .map((section) => ({
       ...section,
       items: section.items.filter(
-        (item) => !item.permission || hasPermission(item.permission),
+        (item) => !item.permission || hasAnyPermission(item.permission),
       ),
     }))
     .filter((section) => section.items.length > 0)
+
+  // Admins see every group; fold them so the list stays short.
+  const headed = sections.filter((section) => section.label)
+  const folding = headed.length > FOLD_AFTER_GROUPS
+
+  function holdsCurrentPage(items: (typeof sections)[number]['items']) {
+    return items.some(
+      (item) => pathname === item.to || (!item.end && pathname.startsWith(`${item.to}/`)),
+    )
+  }
+
+  function toggleGroup(id: string, open: boolean) {
+    setOpenGroups((current) => {
+      const next = { ...current, [id]: !open }
+      try {
+        localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(next))
+      } catch {
+        /* private mode: just don't remember */
+      }
+      return next
+    })
+  }
 
   return (
     <nav
@@ -41,34 +77,67 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       {loading ? (
         <p className="px-3 text-xs text-ink-muted">Loading access…</p>
       ) : null}
-      {sections.map((section) => (
-        <div key={section.id} className="flex flex-col gap-1">
-          {section.label ? (
-            <p className="px-3 pb-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-faint">
-              {section.label}
-            </p>
-          ) : null}
-          {section.items.map(({ to, label, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              onClick={onNavigate}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
-                  isActive
-                    ? 'bg-brand-muted text-brand'
-                    : 'text-ink-muted hover:bg-canvas hover:text-ink',
-                )
-              }
-            >
-              <Icon className="size-4 shrink-0" aria-hidden />
-              {label}
-            </NavLink>
-          ))}
-        </div>
-      ))}
+      <div className={cn('flex flex-col', folding ? 'gap-1.5' : 'gap-5')}>
+        {sections.map((section) => {
+          const current = holdsCurrentPage(section.items)
+          const foldable = folding && Boolean(section.label)
+          // The group with the current page is always open.
+          const open = !foldable || current || Boolean(openGroups[section.id])
+
+          return (
+            <div key={section.id} className="flex flex-col gap-1">
+              {section.label && foldable ? (
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  disabled={current}
+                  onClick={() => toggleGroup(section.id, open)}
+                  className={cn(
+                    'flex items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[0.65rem] font-semibold uppercase tracking-[0.14em] transition-colors',
+                    current ? 'cursor-default text-ink-muted' : 'cursor-pointer text-ink-faint hover:text-ink',
+                  )}
+                >
+                  <ChevronRight
+                    className={cn('size-3 shrink-0 transition-transform', open && 'rotate-90')}
+                    aria-hidden
+                  />
+                  <span className="flex-1">{section.label}</span>
+                  {!open ? (
+                    <span className="font-medium tracking-normal normal-case">
+                      {section.items.length}
+                    </span>
+                  ) : null}
+                </button>
+              ) : section.label ? (
+                <p className="px-3 pb-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-faint">
+                  {section.label}
+                </p>
+              ) : null}
+              {open
+                ? section.items.map(({ to, label, icon: Icon, end }) => (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      end={end}
+                      onClick={onNavigate}
+                      className={({ isActive }) =>
+                        cn(
+                          'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
+                          isActive
+                            ? 'bg-brand-muted text-brand'
+                            : 'text-ink-muted hover:bg-canvas hover:text-ink',
+                        )
+                      }
+                    >
+                      <Icon className="size-4 shrink-0" aria-hidden />
+                      {label}
+                    </NavLink>
+                  ))
+                : null}
+            </div>
+          )
+        })}
+      </div>
     </nav>
   )
 }
@@ -246,7 +315,13 @@ function AppShellFrame({ children }: { children?: ReactNode }) {
   )
 }
 
-function AdminPortalGate({ children }: { children?: ReactNode }) {
+function AdminPortalGate({
+  children,
+  bare = false,
+}: {
+  children?: ReactNode
+  bare?: boolean
+}) {
   const { loading, canAccessAdminPortal } = useMe()
 
   if (loading) {
@@ -264,13 +339,23 @@ function AdminPortalGate({ children }: { children?: ReactNode }) {
   return (
     <WorkspaceScopeProvider>
       <NotificationsProvider>
-        <AppShellFrame>{children}</AppShellFrame>
+        {bare ? (children ?? <Outlet />) : <AppShellFrame>{children}</AppShellFrame>}
       </NotificationsProvider>
     </WorkspaceScopeProvider>
   )
 }
 
-export function AppShell({ children }: { children?: ReactNode }) {
+/**
+ * Signed-in admin pages. `bare` keeps the same login and access checks but
+ * drops the sidebar and top bar (used by the full-screen Kitchen screen).
+ */
+export function AppShell({
+  children,
+  bare = false,
+}: {
+  children?: ReactNode
+  bare?: boolean
+}) {
   const location = useLocation()
 
   if (!readIdentity()) {
@@ -280,7 +365,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
 
   return (
     <MeProvider>
-      <AdminPortalGate>{children}</AdminPortalGate>
+      <AdminPortalGate bare={bare}>{children}</AdminPortalGate>
     </MeProvider>
   )
 }

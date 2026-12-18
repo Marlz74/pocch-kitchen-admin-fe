@@ -1,3 +1,5 @@
+import { localIsoDate } from './dates'
+
 /** Mirrors backend OrderStatus transition rules. */
 
 export type BoardStatus =
@@ -70,11 +72,7 @@ export function canCancelOrder(status: string): boolean {
 
 /** Local calendar date as Y-m-d for completed_on filter. */
 export function todayIsoDate(): string {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
+  return localIsoDate()
 }
 
 export function isCompletedToday(order: {
@@ -82,5 +80,6 @@ export function isCompletedToday(order: {
   completed_at: string | null
 }): boolean {
   if (order.status !== 'completed' || !order.completed_at) return false
-  return order.completed_at.slice(0, 10) === todayIsoDate()
+  // completed_at is a UTC timestamp; compare on the local calendar day.
+  return localIsoDate(new Date(order.completed_at)) === todayIsoDate()
 }

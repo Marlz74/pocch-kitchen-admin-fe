@@ -11,6 +11,10 @@ export type ConfirmDialogProps = {
   cancelLabel?: string
   tone?: 'brand' | 'danger'
   busy?: boolean
+  /** Extra content under the description (e.g. a required reason field). */
+  children?: ReactNode
+  /** Disable the confirm button, e.g. until a required field is filled. */
+  confirmDisabled?: boolean
   onConfirm: () => void
   onCancel: () => void
 }
@@ -23,6 +27,8 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   tone = 'brand',
   busy,
+  children,
+  confirmDisabled,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -71,6 +77,7 @@ export function ConfirmDialog({
         <div id={descriptionId} className="mt-2 text-sm leading-relaxed text-ink-muted">
           {description}
         </div>
+        {children ? <div className="mt-4">{children}</div> : null}
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button
             ref={cancelRef}
@@ -89,7 +96,7 @@ export function ConfirmDialog({
               tone === 'danger' &&
                 'bg-danger hover:bg-[color-mix(in_srgb,var(--danger)_86%,#222)] disabled:bg-danger/50',
             )}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
             onClick={onConfirm}
           >
             {busy ? 'Working…' : confirmLabel}

@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import {
   createCategory,
   createMeal,
@@ -11,14 +10,20 @@ import {
   updateCategory,
   updateMeal,
   upsertAvailability,
+  CATEGORY_TYPE_OPTIONS,
+  DEFAULT_PREP_MINUTES,
   type Meal,
   type MenuCategory,
+  type MenuCategoryType,
 } from '../api/menu'
 import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { fetchStockItems } from '../api/stock'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
-import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
+import {
+  DataTable,
+  type DataTableColumn,
+} from '../components/patterns/DataTable'
 import { Drawer } from '../components/patterns/Drawer'
 import { EmptyState } from '../components/patterns/EmptyState'
 import { FormField } from '../components/patterns/FormField'
@@ -30,6 +35,7 @@ import {
   ListPageSkeleton,
 } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input, Select, Switch } from '../components/ui'
+import { useMe } from '../context/Me'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
 import { cn } from '../lib/cn'
 import {
@@ -39,6 +45,8 @@ import {
   nairaToKobo,
   parseNairaInput,
 } from '../lib/money'
+import { localIsoDate } from '../lib/dates'
+import { errorMessage } from '../lib/errors'
 
 type Tab = 'catalogue' | 'today'
 type StatusFilter = 'all' | 'active' | 'inactive'
@@ -47,8 +55,30 @@ type MealFormState = {
   name: string
   categoryId: string
   priceNaira: string
+  prepMinutes: string
   description: string
   isActive: boolean
+}
+
+function categoryTypeLabel(type: MenuCategoryType | null | undefined) {
+  return CATEGORY_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? 'Food'
+}
+
+/** Food is the only type that gets the staff discount. */
+function CategoryTypeBadge({
+  type,
+}: {
+  type: MenuCategoryType | null | undefined
+}) {
+  const value = type ?? 'food'
+  return (
+    <Badge
+      tone={value === 'food' ? 'brand' : 'neutral'}
+      className="font-medium"
+    >
+      {categoryTypeLabel(value)}
+    </Badge>
+  )
 }
 
 type DayRow = {
@@ -59,20 +89,14 @@ type DayRow = {
   inventoryLinked: boolean
 }
 
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
-
 function todayIso() {
-  return new Date().toISOString().slice(0, 10)
+  return localIsoDate()
 }
 
 function shiftDate(iso: string, days: number) {
   const date = new Date(`${iso}T12:00:00`)
   date.setDate(date.getDate() + days)
-  return date.toISOString().slice(0, 10)
+  return localIsoDate(date)
 }
 
 function formatBoardDate(iso: string) {
@@ -89,6 +113,7 @@ function emptyMealForm(categoryId = ''): MealFormState {
     name: '',
     categoryId,
     priceNaira: '1,500',
+    prepMinutes: String(DEFAULT_PREP_MINUTES),
     description: '',
     isActive: true,
   }
@@ -99,13 +124,22 @@ const BOARD_PAGE_SIZE = 15
 const CATEGORY_PAGE_SIZE = 15
 
 export function MenuPage() {
-  const { kitchen: workspaceKitchen, setKitchen: setWorkspaceKitchen, kitchenLabel } =
-    useWorkspaceScope()
-  const [tab, setTab] = useState<Tab>('catalogue')
+  const {
+    kitchen: workspaceKitchen,
+    setKitchen: setWorkspaceKitchen,
+    kitchenLabel,
+  } = useWorkspaceScope()
+  const { hasPermission } = useMe()
+  // Counter and kitchen staff set today's menu and sold-out only;
+  // editing meals, prices and categories needs "Manage the menu".
+  const canEditMenu = hasPermission('menu.manage')
+  const [tab, setTab] = useState<Tab>(canEditMenu ? 'catalogue' : 'today')
   const [kitchens, setKitchens] = useState<Kitchen[]>([])
   const [categories, setCategories] = useState<MenuCategory[]>([])
   const [meals, setMeals] = useState<Meal[]>([])
-  const [mealMeta, setMealMeta] = useState<PageMeta>(emptyPageMeta(CATALOGUE_PAGE_SIZE))
+  const [mealMeta, setMealMeta] = useState<PageMeta>(
+    emptyPageMeta(CATALOGUE_PAGE_SIZE),
+  )
   const [mealPage, setMealPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -128,7 +162,11 @@ export function MenuPage() {
   const [categoryQuery, setCategoryQuery] = useState('')
   const [debouncedCategoryQuery, setDebouncedCategoryQuery] = useState('')
   const [newCategoryName, setNewCategoryName] = useState('')
-  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
+  const [newCategoryType, setNewCategoryType] =
+    useState<MenuCategoryType>('food')
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
+    null,
+  )
   const [editingCategoryName, setEditingCategoryName] = useState('')
 
   const [confirmMeal, setConfirmMeal] = useState<{
@@ -138,7 +176,9 @@ export function MenuPage() {
 
   const [boardDate, setBoardDate] = useState(todayIso)
   const [boardPage, setBoardPage] = useState(1)
-  const [boardMeta, setBoardMeta] = useState<PageMeta>(emptyPageMeta(BOARD_PAGE_SIZE))
+  const [boardMeta, setBoardMeta] = useState<PageMeta>(
+    emptyPageMeta(BOARD_PAGE_SIZE),
+  )
   const [dayRows, setDayRows] = useState<DayRow[]>([])
   const [boardDirty, setBoardDirty] = useState(false)
   const [confirmSaveBoard, setConfirmSaveBoard] = useState(false)
@@ -148,7 +188,8 @@ export function MenuPage() {
     return (
       kitchens.find(
         (k) =>
-          k.code.toLowerCase() === workspaceKitchen || k.id === workspaceKitchen,
+          k.code.toLowerCase() === workspaceKitchen ||
+          k.id === workspaceKitchen,
       )?.id ??
       kitchens[0]?.id ??
       ''
@@ -198,7 +239,9 @@ export function MenuPage() {
         kitchen_uuid: selectedId,
         active_only: true,
         perPage: 100,
-      }).catch(() => ({ items: [] as Awaited<ReturnType<typeof fetchStockItems>>['items'] })),
+      }).catch(() => ({
+        items: [] as Awaited<ReturnType<typeof fetchStockItems>>['items'],
+      })),
     ])
     const byMeal = new Map(availability.items.map((row) => [row.meal_id, row]))
     const stockByMeal = new Map(
@@ -253,8 +296,7 @@ export function MenuPage() {
       const selected =
         kitchenList.find(
           (k) =>
-            k.id === kitchenUuid ||
-            k.code.toLowerCase() === workspaceKitchen,
+            k.id === kitchenUuid || k.code.toLowerCase() === workspaceKitchen,
         ) ?? kitchenList[0]
       if (!selected) {
         setCategories([])
@@ -333,10 +375,7 @@ export function MenuPage() {
   const boardSummary = useMemo(() => {
     const on = dayRows.filter((row) => row.isAvailable).length
     const soldOut = dayRows.filter(
-      (row) =>
-        row.isAvailable &&
-        row.remaining !== null &&
-        row.remaining <= 0,
+      (row) => row.isAvailable && row.remaining !== null && row.remaining <= 0,
     ).length
     const off = dayRows.length - on
     return { on, soldOut, off }
@@ -367,6 +406,7 @@ export function MenuPage() {
       name: meal.name,
       categoryId: meal.category_id,
       priceNaira: koboToNairaInput(meal.price_kobo),
+      prepMinutes: String(meal.prep_minutes ?? DEFAULT_PREP_MINUTES),
       description: meal.description ?? '',
       isActive: meal.is_active,
     })
@@ -388,6 +428,11 @@ export function MenuPage() {
       toast.error('Enter a valid price')
       return
     }
+    const prepMinutes = Number.parseInt(mealForm.prepMinutes, 10)
+    if (!Number.isFinite(prepMinutes) || prepMinutes < 1 || prepMinutes > 240) {
+      toast.error('Prep time must be between 1 and 240 minutes')
+      return
+    }
 
     setSaving(true)
     try {
@@ -396,6 +441,7 @@ export function MenuPage() {
         category_uuid: mealForm.categoryId,
         description: mealForm.description.trim() || undefined,
         price_kobo: nairaToKobo(naira),
+        prep_minutes: prepMinutes,
         is_active: mealForm.isActive,
       }
       if (editingMeal) {
@@ -415,9 +461,12 @@ export function MenuPage() {
       setEditingMeal(null)
       await load()
     } catch (error) {
-      toast.error(editingMeal ? 'Could not update meal' : 'Could not add meal', {
-        description: errorMessage(error, 'Try again.'),
-      })
+      toast.error(
+        editingMeal ? 'Could not update meal' : 'Could not add meal',
+        {
+          description: errorMessage(error, 'Try again.'),
+        },
+      )
     } finally {
       setSaving(false)
     }
@@ -459,8 +508,10 @@ export function MenuPage() {
       await createCategory({
         kitchen_uuid: kitchenUuid,
         name: newCategoryName.trim(),
+        type: newCategoryType,
       })
       setNewCategoryName('')
+      setNewCategoryType('food')
       toast.success('Category added')
       await refreshCategories()
       await load()
@@ -482,6 +533,26 @@ export function MenuPage() {
       })
       setEditingCategoryId(null)
       toast.success('Category updated')
+      await refreshCategories()
+      await load()
+    } catch (error) {
+      toast.error('Could not update category', {
+        description: errorMessage(error, 'Try again.'),
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function onChangeCategoryType(
+    category: MenuCategory,
+    type: MenuCategoryType,
+  ) {
+    if (type === category.type) return
+    setSaving(true)
+    try {
+      await updateCategory(category.id, { type })
+      toast.success(`${category.name} is now ${categoryTypeLabel(type)}`)
       await refreshCategories()
       await load()
     } catch (error) {
@@ -579,9 +650,14 @@ export function MenuPage() {
       id: 'category',
       header: 'Category',
       cell: (row) => (
-        <Badge tone="neutral" className="font-medium">
-          {row.category_name}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone="neutral" className="font-medium">
+            {row.category_name}
+          </Badge>
+          {row.category_type && row.category_type !== 'food' ? (
+            <CategoryTypeBadge type={row.category_type} />
+          ) : null}
+        </div>
       ),
     },
     {
@@ -589,6 +665,12 @@ export function MenuPage() {
       header: 'Price',
       className: 'tabular-nums',
       cell: (row) => formatNaira(row.price_kobo),
+    },
+    {
+      id: 'prep',
+      header: 'Prep time',
+      className: 'tabular-nums',
+      cell: (row) => `${row.prep_minutes ?? DEFAULT_PREP_MINUTES} min`,
     },
     {
       id: 'status',
@@ -635,7 +717,11 @@ export function MenuPage() {
     <div className="space-y-6 animate-fade">
       <PageHeader
         title="Menu"
-        description={`${kitchenLabel} — catalogue and daily availability.`}
+        description={
+          canEditMenu
+            ? `${kitchenLabel} — catalogue and daily availability.`
+            : `${kitchenLabel} — what is on today and what has sold out.`
+        }
         actions={
           tab === 'catalogue' ? (
             <div className="flex flex-wrap gap-2">
@@ -696,26 +782,28 @@ export function MenuPage() {
                 { id: 'catalogue' as const, label: 'Catalogue' },
                 { id: 'today' as const, label: 'Today’s board' },
               ] as const
-            ).map((item) => {
-              const active = tab === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTab(item.id)}
-                  className={cn(
-                    'cursor-pointer rounded-full px-4 py-2 text-sm font-semibold transition',
-                    active
-                      ? 'bg-ink text-white'
-                      : 'text-ink-muted hover:text-ink',
-                  )}
-                >
-                  {item.label}
-                </button>
-              )
-            })}
+            )
+              .filter((item) => canEditMenu || item.id === 'today')
+              .map((item) => {
+                const active = tab === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setTab(item.id)}
+                    className={cn(
+                      'cursor-pointer rounded-full px-4 py-2 text-sm font-semibold transition',
+                      active
+                        ? 'bg-ink text-white'
+                        : 'text-ink-muted hover:text-ink',
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
           </div>
 
           {tab === 'catalogue' ? (
@@ -769,17 +857,23 @@ export function MenuPage() {
               ) : meals.length === 0 ? (
                 <EmptyState
                   title={
-                    debouncedQuery || statusFilter !== 'all' || categoryFilter !== 'all'
+                    debouncedQuery ||
+                    statusFilter !== 'all' ||
+                    categoryFilter !== 'all'
                       ? 'No meals match'
                       : 'No meals yet'
                   }
                   description={
-                    debouncedQuery || statusFilter !== 'all' || categoryFilter !== 'all'
+                    debouncedQuery ||
+                    statusFilter !== 'all' ||
+                    categoryFilter !== 'all'
                       ? 'Try another search or filter.'
                       : 'Add your first meal for this kitchen.'
                   }
                   action={
-                    !debouncedQuery && statusFilter === 'all' && categoryFilter === 'all' ? (
+                    !debouncedQuery &&
+                    statusFilter === 'all' &&
+                    categoryFilter === 'all' ? (
                       <button
                         type="button"
                         className="text-sm font-semibold text-brand hover:text-brand-hover"
@@ -857,15 +951,21 @@ export function MenuPage() {
               {dayRows.length === 0 ? (
                 <EmptyState
                   title="No active meals"
-                  description="Activate meals in Catalogue before setting availability."
+                  description={
+                    canEditMenu
+                      ? 'Activate meals in Catalogue before setting availability.'
+                      : 'No meals are set up yet. Ask a manager to add them.'
+                  }
                   action={
-                    <button
-                      type="button"
-                      className="text-sm font-semibold text-brand hover:text-brand-hover"
-                      onClick={() => setTab('catalogue')}
-                    >
-                      Go to Catalogue
-                    </button>
+                    !canEditMenu ? undefined : (
+                      <button
+                        type="button"
+                        className="text-sm font-semibold text-brand hover:text-brand-hover"
+                        onClick={() => setTab('catalogue')}
+                      >
+                        Go to Catalogue
+                      </button>
+                    )
                   }
                 />
               ) : (
@@ -950,7 +1050,10 @@ export function MenuPage() {
                                     disabled={!row.isAvailable}
                                     onChange={(e) =>
                                       updateDayRow(row.meal.id, {
-                                        portions: e.target.value.replace(/\D/g, ''),
+                                        portions: e.target.value.replace(
+                                          /\D/g,
+                                          '',
+                                        ),
                                       })
                                     }
                                     className="h-9 w-full rounded-xl tabular-nums"
@@ -1034,10 +1137,23 @@ export function MenuPage() {
                 id="new-category"
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
-                placeholder="Mains"
+                placeholder="Rice, Soup, Soft drinks…"
                 className="h-10 rounded-xl"
               />
             </FormField>
+            <Select
+              label="Type"
+              value={newCategoryType}
+              options={CATEGORY_TYPE_OPTIONS}
+              onChange={(value) =>
+                setNewCategoryType(value as MenuCategoryType)
+              }
+              fullWidth
+            />
+            <p className="text-xs text-ink-muted">
+              Staff discounts only apply to Food. Drinks and snacks are always
+              full price.
+            </p>
             <Button
               type="button"
               className="h-10 w-full rounded-xl"
@@ -1100,16 +1216,50 @@ export function MenuPage() {
                     ) : (
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="font-medium text-ink">{category.name}</p>
+                          <p className="font-medium text-ink">
+                            {category.name}
+                          </p>
                           <p className="mt-1 text-xs text-ink-muted">
                             {mealCount} meal{mealCount === 1 ? '' : 's'}
                           </p>
-                          <Badge
-                            tone={category.is_active ? 'success' : 'neutral'}
-                            className="mt-2"
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <CategoryTypeBadge type={category.type} />
+                            <Badge
+                              tone={category.is_active ? 'success' : 'neutral'}
+                            >
+                              {category.is_active ? 'Active' : 'Inactive'}
+                            </Badge>
+                          </div>
+                          <div
+                            className="mt-2 flex gap-1"
+                            role="group"
+                            aria-label={`Type for ${category.name}`}
                           >
-                            {category.is_active ? 'Active' : 'Inactive'}
-                          </Badge>
+                            {CATEGORY_TYPE_OPTIONS.map((option) => (
+                              <button
+                                key={option.value}
+                                type="button"
+                                disabled={saving}
+                                aria-pressed={
+                                  (category.type ?? 'food') === option.value
+                                }
+                                onClick={() =>
+                                  void onChangeCategoryType(
+                                    category,
+                                    option.value,
+                                  )
+                                }
+                                className={cn(
+                                  'rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
+                                  (category.type ?? 'food') === option.value
+                                    ? 'border-brand bg-brand text-white'
+                                    : 'border-border text-ink-muted hover:text-ink',
+                                )}
+                              >
+                                {option.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                         <div className="flex flex-col gap-2">
                           <Button
@@ -1233,7 +1383,9 @@ function MealDialog({
 
   if (!open) return null
 
-  const activeCategories = categories.filter((c) => c.is_active || c.id === form.categoryId)
+  const activeCategories = categories.filter(
+    (c) => c.is_active || c.id === form.categoryId,
+  )
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
@@ -1253,7 +1405,7 @@ function MealDialog({
           {editing ? 'Edit meal' : 'Add meal'}
         </h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Name, category, and base price for the catalogue.
+          Name, category, price and prep time for the catalogue.
         </p>
 
         <div className="mt-5 space-y-4">
@@ -1290,6 +1442,29 @@ function MealDialog({
               className="h-10 rounded-xl tabular-nums"
               inputMode="numeric"
               placeholder="1,500"
+              autoComplete="off"
+            />
+          </FormField>
+          <FormField
+            label="Prep time (minutes)"
+            htmlFor="meal-prep"
+            hint="How long the kitchen needs to prepare it. The clock starts when payment is confirmed."
+            required
+          >
+            <Input
+              id="meal-prep"
+              value={form.prepMinutes}
+              onChange={(e) =>
+                onChange({
+                  ...form,
+                  prepMinutes: e.target.value
+                    .replace(/[^0-9]/g, '')
+                    .slice(0, 3),
+                })
+              }
+              className="h-10 rounded-xl tabular-nums"
+              inputMode="numeric"
+              placeholder={String(DEFAULT_PREP_MINUTES)}
               autoComplete="off"
             />
           </FormField>

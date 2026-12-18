@@ -1,9 +1,21 @@
 import { apiGet, apiPatch, apiPost } from './client'
 import { mapPageMeta, type Paginated } from './pagination'
 
+/** Only food is discounted for staff; drinks and snacks are always full price. */
+export type MenuCategoryType = 'food' | 'snack' | 'drink'
+
+export const CATEGORY_TYPE_OPTIONS: Array<{ value: MenuCategoryType; label: string }> = [
+  { value: 'food', label: 'Food' },
+  { value: 'drink', label: 'Drink' },
+  { value: 'snack', label: 'Snack' },
+]
+
+export const DEFAULT_PREP_MINUTES = 30
+
 export type MenuCategory = {
   id: string
   name: string
+  type: MenuCategoryType
   sort_order: number
   is_active: boolean
   meal_count?: number
@@ -14,10 +26,12 @@ export type Meal = {
   name: string
   description: string | null
   price_kobo: number
+  prep_minutes: number
   is_active: boolean
   kitchen_id: string
   category_id: string
   category_name: string
+  category_type?: MenuCategoryType | null
 }
 
 export type MealAvailability = {
@@ -31,6 +45,10 @@ export type MealAvailability = {
   category_id?: string | null
   category_name?: string | null
   category_sort_order?: number | null
+  category_type?: MenuCategoryType
+  /** False for drinks and snacks: they never get the staff discount. */
+  discountable?: boolean
+  prep_minutes?: number
   available_on: string
   portions_total: number
   portions_remaining: number
@@ -65,6 +83,7 @@ export async function fetchCategories(params: {
 export async function createCategory(payload: {
   kitchen_uuid: string
   name: string
+  type?: MenuCategoryType
 }): Promise<MenuCategory> {
   const { data } = await apiPost<MenuCategory>('/menu/categories', payload)
   return data
@@ -74,6 +93,7 @@ export async function updateCategory(
   id: string,
   payload: Partial<{
     name: string
+    type: MenuCategoryType
     sort_order: number
     is_active: boolean
   }>,
@@ -113,6 +133,7 @@ export async function createMeal(payload: {
   name: string
   description?: string
   price_kobo: number
+  prep_minutes?: number
   is_active?: boolean
 }): Promise<Meal> {
   const { data } = await apiPost<Meal>('/menu/meals', payload)
@@ -125,6 +146,7 @@ export async function updateMeal(
     name: string
     description: string | null
     price_kobo: number
+    prep_minutes: number
     is_active: boolean
     category_uuid: string
   }>,

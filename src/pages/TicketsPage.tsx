@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import {
   fetchTicket,
   fetchTickets,
@@ -20,14 +19,9 @@ import {
   useTicketChannel,
   type TicketMessageCreatedPayload,
 } from '../realtime/useTicketChannel'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 20
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
 
 function patchTicketRow(rows: Ticket[], ticket: Ticket): Ticket[] {
   return rows.map((row) =>

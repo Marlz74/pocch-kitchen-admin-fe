@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { ApiError } from '../api/client'
 import {
   fetchPublicSalesOrders,
   fetchPublicSalesSummary,
@@ -12,14 +11,9 @@ import { emptyPageMeta, type PageMeta } from '../api/pagination'
 import { Pagination } from '../components/patterns/Pagination'
 import { formatNaira } from '../lib/money'
 import pocchIconBg from '../assets/favicon-bg.png'
+import { errorMessage } from '../lib/errors'
 
 const ORDERS_PAGE_SIZE = 25
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
 
 function formatLongDate(iso: string) {
   const date = new Date(`${iso}T12:00:00`)

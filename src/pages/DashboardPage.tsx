@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import {
   fetchOverview,
   type Overview,
@@ -17,43 +16,8 @@ import { StatCard } from '../components/patterns/StatCard'
 import { Badge, DateRangeFilter, type DateRangeValue } from '../components/ui'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
 import { formatNaira } from '../lib/money'
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
-
-function isoDate(d: Date) {
-  return d.toISOString().slice(0, 10)
-}
-
-function rangeBounds(range: DateRangeValue): { from: string; to: string } {
-  const today = new Date()
-  if (range.preset === 'custom' && range.from && range.to) {
-    return { from: range.from, to: range.to }
-  }
-  if (range.preset === 'week') {
-    const start = new Date(today)
-    const day = start.getDay()
-    const diff = day === 0 ? 6 : day - 1
-    start.setDate(start.getDate() - diff)
-    return { from: isoDate(start), to: isoDate(today) }
-  }
-  if (range.preset === 'month') {
-    const start = new Date(today.getFullYear(), today.getMonth(), 1)
-    return { from: isoDate(start), to: isoDate(today) }
-  }
-  return { from: isoDate(today), to: isoDate(today) }
-}
-
-function rangeDescription(range: DateRangeValue) {
-  if (range.preset === 'today') return 'Today'
-  if (range.preset === 'week') return 'This week'
-  if (range.preset === 'month') return 'This month'
-  if (range.from && range.to) return `${range.from} → ${range.to}`
-  return 'Custom range'
-}
+import { rangeBounds, rangeDescription } from '../lib/dateRange'
+import { errorMessage } from '../lib/errors'
 
 function statusTone(
   status: string,

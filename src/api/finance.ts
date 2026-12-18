@@ -14,7 +14,6 @@ export type FinanceSummary = {
     ledger_sales_posted_kobo: number
     wallet_liability_kobo: number
     grant_expense_kobo: number
-    cash_till_kobo: number
     pos_clearing_kobo: number
     gateway_clearing_kobo?: number
   }
@@ -68,22 +67,6 @@ export type LedgerTransaction = {
   entries: LedgerEntryLine[]
 }
 
-export type LedgerTypeOption = { value: string; label: string }
-
-export async function fetchFinanceSummary(params: {
-  kitchen_uuid?: string
-  from?: string
-  to?: string
-}): Promise<FinanceSummary> {
-  const { data } = await apiGet<FinanceSummary>('/finance/summary', params)
-  return data
-}
-
-export async function fetchWalletLiability(): Promise<WalletLiability> {
-  const { data } = await apiGet<WalletLiability>('/finance/wallet-liability')
-  return data
-}
-
 export async function fetchFinanceDashboard(params: {
   kitchen_uuid?: string
   type?: string
@@ -119,39 +102,6 @@ export async function fetchFinanceDashboard(params: {
       meta: mapPageMeta(meta, data.transactions?.length ?? 0, params.perPage ?? 20),
     },
   }
-}
-
-export async function fetchLedgerTransactions(params: {
-  kitchen_uuid?: string
-  type?: string
-  from?: string
-  to?: string
-  search?: string
-  page?: number
-  perPage?: number
-}): Promise<Paginated<LedgerTransaction>> {
-  const { data, meta } = await apiGet<LedgerTransaction[]>(
-    '/finance/ledger/transactions',
-    {
-      kitchen_uuid: params.kitchen_uuid,
-      type: params.type,
-      from: params.from,
-      to: params.to,
-      search: params.search,
-      page: params.page,
-      per_page: params.perPage,
-    },
-  )
-
-  return {
-    items: data ?? [],
-    meta: mapPageMeta(meta, data?.length ?? 0, params.perPage ?? 20),
-  }
-}
-
-export async function fetchLedgerTypes(): Promise<LedgerTypeOption[]> {
-  const { data } = await apiGet<LedgerTypeOption[]>('/finance/ledger/types')
-  return data ?? []
 }
 
 export type PaymentIssue = {

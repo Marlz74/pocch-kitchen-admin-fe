@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import {
   fetchAuditActions,
   fetchAuditLogs,
@@ -15,14 +14,9 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Input, Select } from '../components/ui'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 20
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
 
 export function AuditLogsPage() {
   const [loading, setLoading] = useState(true)

@@ -2,6 +2,8 @@ import type { ComponentType } from 'react'
 import {
   LayoutDashboard,
   ClipboardList,
+  ChefHat,
+  History,
   UtensilsCrossed,
   Percent,
   Package,
@@ -25,8 +27,8 @@ export type NavItem = {
   label: string
   icon: NavIcon
   end?: boolean
-  /** Permission slug — filter when auth is wired. */
-  permission?: string
+  /** Permission key, or a list where any one is enough. */
+  permission?: string | string[]
 }
 
 export type NavSection = {
@@ -36,8 +38,9 @@ export type NavSection = {
 }
 
 /**
- * Product-aligned admin rail.
- * Access roles (slug) drive which items appear later; job titles never do.
+ * The sidebar, grouped by area of work. Each person sees only the items
+ * their permissions allow, and a group with nothing in it is hidden, so a
+ * role that mixes areas just sees a few short groups.
  */
 export const navSections: NavSection[] = [
   {
@@ -53,8 +56,8 @@ export const navSections: NavSection[] = [
     ],
   },
   {
-    id: 'operations',
-    label: 'Operations',
+    id: 'counter',
+    label: 'Counter',
     items: [
       {
         to: '/orders',
@@ -68,11 +71,36 @@ export const navSections: NavSection[] = [
         icon: LifeBuoy,
         permission: 'tickets.manage',
       },
+    ],
+  },
+  {
+    id: 'kitchen',
+    label: 'Kitchen',
+    items: [
+      {
+        to: '/kitchen',
+        label: 'Kitchen screen',
+        icon: ChefHat,
+        end: true,
+        permission: 'orders.kitchen',
+      },
+      {
+        to: '/kitchen/history',
+        label: 'Kitchen history',
+        icon: History,
+        permission: 'kitchen.reports',
+      },
+    ],
+  },
+  {
+    id: 'menu',
+    label: 'Menu & stock',
+    items: [
       {
         to: '/menu',
         label: 'Menu',
         icon: UtensilsCrossed,
-        permission: 'menu.manage',
+        permission: ['menu.manage', 'menu.availability'],
       },
       {
         to: '/inventory',
@@ -80,18 +108,18 @@ export const navSections: NavSection[] = [
         icon: Boxes,
         permission: 'inventory.manage',
       },
+    ],
+  },
+  {
+    id: 'benefits',
+    label: 'Staff benefits',
+    items: [
       {
         to: '/pricing',
         label: 'Pricing',
         icon: Percent,
         permission: 'pricing.manage',
       },
-    ],
-  },
-  {
-    id: 'wallets',
-    label: 'Wallets & packs',
-    items: [
       {
         to: '/packs',
         label: 'Packs',
@@ -101,8 +129,8 @@ export const navSections: NavSection[] = [
     ],
   },
   {
-    id: 'finance',
-    label: 'Finance',
+    id: 'money',
+    label: 'Money',
     items: [
       {
         to: '/finance',
@@ -119,8 +147,8 @@ export const navSections: NavSection[] = [
     ],
   },
   {
-    id: 'access',
-    label: 'Access',
+    id: 'admin',
+    label: 'Admin',
     items: [
       {
         to: '/users',
@@ -134,12 +162,6 @@ export const navSections: NavSection[] = [
         icon: Shield,
         permission: 'roles.manage',
       },
-    ],
-  },
-  {
-    id: 'organisation',
-    label: 'Organisation',
-    items: [
       {
         to: '/organisation',
         label: 'Organisation',
@@ -157,12 +179,3 @@ export const navSections: NavSection[] = [
 ]
 
 /** Seeded access roles — slug is internal; name is UI copy. */
-export const defaultAccessRoles = [
-  { slug: 'system_admin', name: 'System admin' },
-  { slug: 'admin', name: 'Admin' },
-  { slug: 'finance', name: 'Finance' },
-  { slug: 'head_of_operations', name: 'Head of operations' },
-  { slug: 'kitchen_manager', name: 'Kitchen manager' },
-  { slug: 'kitchen_staff', name: 'Kitchen staff' },
-  { slug: 'staff', name: 'Staff' },
-] as const

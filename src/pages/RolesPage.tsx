@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, Shield } from 'lucide-react'
+import { Lock, Plus, Shield } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   createRole,
@@ -9,7 +9,7 @@ import {
   updateRole,
 } from '../api/access'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
-import { ApiError } from '../api/client'
+import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { PageHeader } from '../components/patterns/PageHeader'
 import { EmptyState } from '../components/patterns/EmptyState'
 import { FormField } from '../components/patterns/FormField'
@@ -17,16 +17,12 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
 import { SplitPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input, Select } from '../components/ui'
-import type { AccessRole, Permission, Portal } from '../data/access'
+import { useMe } from '../context/Me'
+import { isProtectedRole, type AccessRole, type Permission, type Portal } from '../data/access'
 import { cn } from '../lib/cn'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 20
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
 
 const portalOptions = [
   { value: 'admin', label: 'Admin' },
@@ -39,6 +35,7 @@ function moduleLabel(module: string) {
 }
 
 export function RolesPage() {
+  const { isSystemAdmin } = useMe()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState('')
@@ -54,6 +51,7 @@ export function RolesPage() {
   const [draftPortal, setDraftPortal] = useState<Portal>('admin')
   const [draftDescription, setDraftDescription] = useState('')
   const [draftKeys, setDraftKeys] = useState<string[]>([])
+  const [deleting, setDeleting] = useState<AccessRole | null>(null)
 
   async function load() {
     const [roleResult, permissionItems] = await Promise.all([
@@ -105,6 +103,16 @@ export function RolesPage() {
 
   const selected: AccessRole | undefined =
     roles.find((role) => role.id === selectedId) ?? roles[0]
+  const editingRole = editingId
+    ? roles.find((role) => role.id === editingId)
+    : undefined
+  // Defaults of a built-in role stay ticked unless a System admin edits it.
+  const lockedKeys = new Set(
+    editingRole && !isSystemAdmin ? editingRole.defaultPermissionKeys : [],
+  )
+  const canEditSelected = selected
+    ? isSystemAdmin || !isProtectedRole(selected.slug)
+    : false
 
   const groupedPermissions = selected
     ? groupFromCatalog(selected.permissionKeys, catalog)
@@ -121,6 +129,7 @@ export function RolesPage() {
   }, [catalog])
 
   function toggleKey(key: string) {
+    if (lockedKeys.has(key)) return
     setDraftKeys((current) =>
       current.includes(key)
         ? current.filter((item) => item !== key)
@@ -154,7 +163,7 @@ export function RolesPage() {
         const role = await updateRole(editingId, {
           name: draftName.trim(),
           description: draftDescription.trim() || undefined,
-          permissionKeys: draftKeys,
+          permissionKeys: [...new Set([...draftKeys, ...lockedKeys])],
         })
         toast.success('Role updated', { description: role.name })
         resetDraft()
@@ -175,9 +184,12 @@ export function RolesPage() {
         setSelectedId(role.id)
       }
     } catch (error) {
-      toast.error(editingId ? 'Could not update role' : 'Could not create role', {
-        description: errorMessage(error, 'Try again.'),
-      })
+      toast.error(
+        editingId ? 'Could not update role' : 'Could not create role',
+        {
+          description: errorMessage(error, 'Try again.'),
+        },
+      )
     } finally {
       setSaving(false)
     }
@@ -185,11 +197,11 @@ export function RolesPage() {
 
   async function onDeleteRole(role: AccessRole) {
     if (role.isSystem || saving) return
-    if (!window.confirm(`Delete ${role.name}?`)) return
     setSaving(true)
     try {
       await deleteRole(role.id)
-      toast.success('Role deleted')
+      setDeleting(null)
+      toast.success('Role deleted', { description: role.name })
       resetDraft()
       await load()
     } catch (error) {
@@ -238,7 +250,11 @@ export function RolesPage() {
           {creating || editingId ? (
             <section className="max-w-3xl space-y-4 rounded-xl border border-border bg-surface p-5 shadow-md">
               <h2 className="text-sm font-semibold text-ink">
-                {editingId ? 'Edit custom role' : 'New custom role'}
+                {editingRole
+                  ? editingRole.isSystem
+                    ? `Edit ${editingRole.name}`
+                    : 'Edit custom role'
+                  : 'New custom role'}
               </h2>
               <div className="grid gap-4 sm:grid-cols-2">
                 <FormField label="Role name" htmlFor="role-name" required>
@@ -248,10 +264,20 @@ export function RolesPage() {
                     onChange={(event) => setDraftName(event.target.value)}
                     placeholder="e.g. Branch coordinator"
                     className="h-10 rounded-xl"
+                    readOnly={Boolean(editingRole?.isSystem)}
+                    title={
+                      editingRole?.isSystem
+                        ? 'Built-in roles keep their name.'
+                        : undefined
+                    }
                   />
                 </FormField>
                 {!editingId ? (
-                  <FormField label="Where it applies" htmlFor="role-portal" required>
+                  <FormField
+                    label="Where it applies"
+                    htmlFor="role-portal"
+                    required
+                  >
                     <Select
                       label="Where it applies"
                       value={draftPortal}
@@ -272,7 +298,16 @@ export function RolesPage() {
                 />
               </FormField>
               <div>
-                <p className="mb-2 text-sm font-medium text-ink">Permissions</p>
+                <p className="text-sm font-medium text-ink">Permissions</p>
+                {lockedKeys.size > 0 ? (
+                  <p className="mt-0.5 mb-2 flex items-center gap-1.5 text-xs text-ink-muted">
+                    <Lock className="size-3" aria-hidden />
+                    Locked items are part of this role. Only a System admin can
+                    remove them. You can add more.
+                  </p>
+                ) : (
+                  <div className="mb-2" />
+                )}
                 <div className="max-h-72 space-y-4 overflow-y-auto rounded-xl border border-border bg-canvas/40 p-3">
                   {catalogByModule.map(([module, items]) => (
                     <div key={module}>
@@ -281,19 +316,41 @@ export function RolesPage() {
                       </p>
                       <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
                         {items.map((permission) => {
-                          const checked = draftKeys.includes(permission.key)
+                          const locked = lockedKeys.has(permission.key)
+                          const checked =
+                            locked || draftKeys.includes(permission.key)
                           return (
                             <li key={permission.key}>
-                              <label className="flex cursor-pointer items-start gap-3 px-3 py-2.5 text-sm hover:bg-canvas">
+                              <label
+                                className={cn(
+                                  'flex items-start gap-3 px-3 py-2.5 text-sm',
+                                  locked
+                                    ? 'cursor-not-allowed bg-canvas/60'
+                                    : 'cursor-pointer hover:bg-canvas',
+                                )}
+                                title={
+                                  locked
+                                    ? 'Part of this role. Only a System admin can remove it.'
+                                    : undefined
+                                }
+                              >
                                 <input
                                   type="checkbox"
                                   className="mt-0.5"
                                   checked={checked}
+                                  disabled={locked}
                                   onChange={() => toggleKey(permission.key)}
                                 />
-                                <span className="min-w-0 text-ink">
+                                <span className="min-w-0 flex-1 text-ink">
                                   {permission.description || permission.key}
+                                  <PermissionKey value={permission.key} />
                                 </span>
+                                {locked ? (
+                                  <Lock
+                                    className="mt-0.5 size-3.5 shrink-0 text-ink-faint"
+                                    aria-label="Locked"
+                                  />
+                                ) : null}
                               </label>
                             </li>
                           )
@@ -318,7 +375,11 @@ export function RolesPage() {
                   disabled={saving}
                   onClick={() => void onSaveRole()}
                 >
-                  {saving ? 'Saving…' : editingId ? 'Save changes' : 'Create role'}
+                  {saving
+                    ? 'Saving…'
+                    : editingId
+                      ? 'Save changes'
+                      : 'Create role'}
                 </Button>
               </div>
             </section>
@@ -404,7 +465,7 @@ export function RolesPage() {
                     </div>
                   </div>
 
-                  {!selected.isSystem ? (
+                  {canEditSelected ? (
                     <div className="mt-5 flex flex-wrap gap-2 border-b border-border pb-5">
                       <Button
                         type="button"
@@ -420,19 +481,25 @@ export function RolesPage() {
                           setEditingId(selected.id)
                         }}
                       >
-                        Edit role
+                        {selected.isSystem ? 'Add permissions' : 'Edit role'}
                       </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        className="h-9 rounded-xl px-3"
-                        disabled={saving}
-                        onClick={() => void onDeleteRole(selected)}
-                      >
-                        Delete role
-                      </Button>
+                      {!selected.isSystem ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-9 rounded-xl px-3"
+                          disabled={saving}
+                          onClick={() => setDeleting(selected)}
+                        >
+                          Delete role
+                        </Button>
+                      ) : null}
                     </div>
-                  ) : null}
+                  ) : (
+                    <p className="mt-5 border-b border-border pb-5 text-sm text-ink-muted">
+                      Only a System admin can change this role.
+                    </p>
+                  )}
 
                   <div className="mt-6">
                     <h3 className="text-sm font-semibold text-ink">
@@ -455,7 +522,25 @@ export function RolesPage() {
                                   key={permission.key}
                                   className="border-b border-border/70 py-2 text-sm text-ink last:border-b-0 sm:border-b"
                                 >
-                                  {permission.description || permission.key}
+                                  <div className="flex items-start justify-between gap-2">
+                                    <span className="min-w-0">
+                                      {permission.description || permission.key}
+                                      <PermissionKey value={permission.key} />
+                                    </span>
+                                    {selected.isSystem ? (
+                                      selected.defaultPermissionKeys.includes(
+                                        permission.key,
+                                      ) ? (
+                                        <Badge tone="neutral" className="shrink-0">
+                                          Default
+                                        </Badge>
+                                      ) : (
+                                        <Badge tone="info" className="shrink-0">
+                                          Added
+                                        </Badge>
+                                      )
+                                    ) : null}
+                                  </div>
                                 </li>
                               ))}
                             </ul>
@@ -470,6 +555,19 @@ export function RolesPage() {
           )}
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        title={deleting ? `Delete ${deleting.name}?` : 'Delete role?'}
+        description="People with this role lose what it lets them do. This can't be undone."
+        confirmLabel="Delete role"
+        tone="danger"
+        busy={saving}
+        onConfirm={() => {
+          if (deleting) void onDeleteRole(deleting)
+        }}
+        onCancel={() => setDeleting(null)}
+      />
     </div>
   )
 }
@@ -484,4 +582,13 @@ function groupFromCatalog(keys: string[], catalog: Permission[]) {
     grouped.set(permission.module, list)
   }
   return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))
+}
+
+/** The permission's key, e.g. orders.view, shown small under its label. */
+function PermissionKey({ value }: { value: string }) {
+  return (
+    <span className="mt-0.5 block font-mono text-[11px] text-ink-faint">
+      {value}
+    </span>
+  )
 }

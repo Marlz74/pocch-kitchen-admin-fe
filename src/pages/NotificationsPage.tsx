@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import {
   fetchNotifications,
   markAllNotificationsRead,
@@ -14,12 +13,7 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { useNotifications } from '../context/Notifications'
 import { cn } from '../lib/cn'
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
+import { errorMessage } from '../lib/errors'
 
 function formatWhen(iso?: string | null) {
   if (!iso) return '—'

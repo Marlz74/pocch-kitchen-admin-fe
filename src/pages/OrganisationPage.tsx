@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, Printer } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   createKitchen,
@@ -9,7 +9,7 @@ import {
   type Kitchen,
 } from '../api/organisation'
 import { emptyPageMeta, type PageMeta } from '../api/pagination'
-import { ApiError } from '../api/client'
+import { PrintersDrawer } from '../components/organisation/PrintersDrawer'
 import { ConfirmDialog } from '../components/patterns/ConfirmDialog'
 import { DataTable, type DataTableColumn } from '../components/patterns/DataTable'
 import { EmptyState } from '../components/patterns/EmptyState'
@@ -20,14 +20,9 @@ import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input } from '../components/ui'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 10
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
 
 function timeInputValue(value: string | undefined, fallback: string) {
   if (!value) return fallback
@@ -66,6 +61,7 @@ export function OrganisationPage() {
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [saving, setSaving] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [printersFor, setPrintersFor] = useState<Kitchen | null>(null)
   const [editing, setEditing] = useState<Kitchen | null>(null)
   const [form, setForm] = useState<KitchenFormState>(emptyForm)
   const [confirm, setConfirm] = useState<{
@@ -253,6 +249,15 @@ export function OrganisationPage() {
             type="button"
             variant="secondary"
             className="h-9 rounded-xl px-3"
+            onClick={() => setPrintersFor(row)}
+          >
+            <Printer className="size-4" aria-hidden />
+            Printers
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-9 rounded-xl px-3"
             onClick={() => openEdit(row)}
           >
             Edit
@@ -350,6 +355,8 @@ export function OrganisationPage() {
           )}
         </>
       )}
+
+      <PrintersDrawer kitchen={printersFor} onClose={() => setPrintersFor(null)} />
 
       <KitchenDialog
         open={dialogOpen}

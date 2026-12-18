@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Copy, Link2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import {
   createExportLink,
   fetchExportLinks,
@@ -21,14 +20,9 @@ import {
   Select,
   type DateRangeValue,
 } from '../components/ui'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 20
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
 
 function isoDate(d: Date) {
   const y = d.getFullYear()

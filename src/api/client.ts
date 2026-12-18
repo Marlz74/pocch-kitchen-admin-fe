@@ -6,7 +6,7 @@ import {
 } from '../auth/identity'
 
 const apiBase =
-  import.meta.env.VITE_KITCHEN_API_URL ?? 'http://localhost:8000/api/v1'
+  import.meta.env.VITE_KITCHEN_API_URL ?? 'http://localhost:8001/api/v1'
 const apiOrigin = new URL(apiBase, window.location.origin).origin
 
 export type ApiEnvelope<T> = {
@@ -222,7 +222,7 @@ async function requestRaw<T>(
     body: init.json !== undefined ? JSON.stringify(init.json) : undefined,
   })
 
-  let envelope: ApiEnvelope<T> | null = null
+  let envelope: ApiEnvelope<T> | null
   try {
     envelope = (await response.json()) as ApiEnvelope<T>
   } catch {

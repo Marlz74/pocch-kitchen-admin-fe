@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Minus, Plus, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
-import { ApiError } from '../../api/client'
 import {
   fetchAvailability,
   fetchCategories,
@@ -27,15 +26,11 @@ import { Badge, Button, Input, Select } from '../ui'
 import { cn } from '../../lib/cn'
 import { formatNaira } from '../../lib/money'
 import { TILL_PAYMENT_OPTIONS, type TillChannel } from '../../lib/orderChannels'
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
+import { localIsoDate } from '../../lib/dates'
+import { errorMessage } from '../../lib/errors'
 
 function todayIso() {
-  return new Date().toISOString().slice(0, 10)
+  return localIsoDate()
 }
 
 const BOARD_PAGE_SIZE = 12
@@ -54,6 +49,15 @@ type CounterCheckoutProps = {
   kitchenUuid: string
   kitchenLabel: string
   onOrderLogged?: () => void
+}
+
+/**
+ * Servings that can still be sold. Inventory-linked meals (e.g. drinks) are
+ * limited by stock, not by the daily portion count, so prefer the server's
+ * sellable_remaining when it's there.
+ */
+function leftFor(row: { portions_remaining: number; sellable_remaining?: number }) {
+  return row.sellable_remaining ?? row.portions_remaining
 }
 
 export function CounterCheckout({
@@ -119,8 +123,8 @@ export function CounterCheckout({
           if (!line) continue
           next[row.meal_id] = {
             ...line,
-            portions_remaining: row.portions_remaining,
-            quantity: Math.min(line.quantity, row.portions_remaining),
+            portions_remaining: leftFor(row),
+            quantity: Math.min(line.quantity, leftFor(row)),
             unit_price_kobo: row.price_kobo ?? line.unit_price_kobo,
           }
           if (next[row.meal_id].quantity <= 0) delete next[row.meal_id]
@@ -268,18 +272,20 @@ export function CounterCheckout({
       meal_id: string
       meal_name: string
       portions_remaining: number
+      sellable_remaining?: number
       price_kobo?: number | null
       unit_price_kobo?: number
     },
     next: number,
   ) {
-    const max = meal.portions_remaining
+    const max = leftFor(meal)
     const clamped = Math.max(0, Math.min(max, next))
     const unitPrice =
       meal.price_kobo ?? meal.unit_price_kobo ?? 0
     setCart((current) => {
       if (clamped <= 0) {
-        const { [meal.meal_id]: _, ...rest } = current
+        const rest = { ...current }
+        delete rest[meal.meal_id]
         return rest
       }
       return {
@@ -443,7 +449,7 @@ export function CounterCheckout({
               <ul className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 xl:grid-cols-2 2xl:grid-cols-3">
                 {availability.map((row) => {
                   const value = cart[row.meal_id]?.quantity ?? 0
-                  const max = row.portions_remaining
+                  const max = leftFor(row)
                   const selected = value > 0
                   return (
                     <li key={row.meal_id}>
@@ -474,7 +480,7 @@ export function CounterCheckout({
                               {row.meal_name}
                             </p>
                             <p className="text-xs text-ink-muted tabular-nums">
-                              {row.portions_remaining} left
+                              {max} left
                             </p>
                           </div>
                         </button>

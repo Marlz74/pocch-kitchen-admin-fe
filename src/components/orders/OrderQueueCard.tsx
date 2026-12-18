@@ -4,17 +4,8 @@ import { Badge, Button, Select } from '../ui'
 import { cn } from '../../lib/cn'
 import { formatNaira } from '../../lib/money'
 import { orderPaymentLabel, tillChannelTone } from '../../lib/orderChannels'
-import {
-  boardStatusOptions,
-  canCancelOrder,
-} from '../../lib/orderStatus'
-
-function formatOrderTime(iso: string) {
-  return new Intl.DateTimeFormat('en-NG', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(iso))
-}
+import { boardStatusOptions, canCancelOrder } from '../../lib/orderStatus'
+import { formatDateTime } from '../../lib/dates'
 
 function itemsSummary(order: Order) {
   return order.items
@@ -106,14 +97,33 @@ export function OrderQueueCard({
         {order.buyer_type === 'staff' ? (
           <Badge tone="brand">Staff</Badge>
         ) : null}
+        {order.needs_kitchen === false ? (
+          <Badge
+            tone="info"
+            title="No food: hand it over at the counter. The kitchen does not get this order."
+          >
+            Counter only
+          </Badge>
+        ) : null}
       </div>
 
       <p className="mt-2 line-clamp-2 text-xs text-ink">
         {itemsSummary(order)}
       </p>
       <p className="mt-1 text-[11px] text-ink-muted">
-        {formatOrderTime(order.ordered_at)}
+        {formatDateTime(order.ordered_at)}
       </p>
+      {order.ready_by &&
+      (order.status === 'preparing' || order.status === 'pending') ? (
+        <p className="mt-0.5 text-[11px] font-medium text-ink">
+          Ready by{' '}
+          {new Intl.DateTimeFormat('en-NG', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }).format(new Date(order.ready_by))}
+          {order.prep_minutes ? ` · ${order.prep_minutes} min prep` : ''}
+        </p>
+      ) : null}
 
       <div className="mt-3 space-y-2">
         {order.status === 'awaiting_approval' ? (

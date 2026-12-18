@@ -31,7 +31,10 @@ export function useTicketChannel({
 }: Options) {
   const [live, setLive] = useState(false)
   const onEventRef = useRef(onEvent)
-  onEventRef.current = onEvent
+  // Keep the latest callback without re-subscribing.
+  useEffect(() => {
+    onEventRef.current = onEvent
+  })
 
   useEffect(() => {
     if (!enabled || !ticketUuid) {

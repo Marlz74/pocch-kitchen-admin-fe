@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import {
   createPack,
   deletePack,
@@ -34,15 +33,10 @@ import {
   nairaToKobo,
   parseNairaInput,
 } from '../lib/money'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 10
 const RECIPIENT_PAGE_SIZE = 10
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
 
 type PackForm = {
   name: string

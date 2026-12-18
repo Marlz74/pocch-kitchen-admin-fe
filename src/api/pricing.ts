@@ -5,6 +5,7 @@ export type DiscountScopeType =
   | 'global'
   | 'kitchen'
   | 'category'
+  | 'category_type'
   | 'kitchen_category'
   | 'meal'
 
@@ -19,6 +20,8 @@ export type DiscountRule = {
   category_name: string | null
   meal_id: string | null
   meal_name: string | null
+  /** Set on "all food" rules. */
+  category_type?: 'food' | 'snack' | 'drink' | null
   discount_type: DiscountType
   discount_bps: number
   discount_percent: number
@@ -60,6 +63,7 @@ export async function createDiscountRule(payload: {
   kitchen_uuid?: string
   category_uuid?: string
   meal_uuid?: string
+  category_type?: 'food'
   discount_type: DiscountType
   discount_bps?: number
   discount_flat_kobo?: number

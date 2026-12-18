@@ -43,6 +43,7 @@ type ApiRole = {
   description: string | null
   is_system: boolean
   permission_keys?: string[]
+  default_permission_keys?: string[]
 }
 
 type ApiPermission = {
@@ -114,6 +115,7 @@ export function mapRole(row: ApiRole): AccessRole {
     description: row.description ?? '',
     isSystem: row.is_system,
     permissionKeys: row.permission_keys ?? [],
+    defaultPermissionKeys: row.default_permission_keys ?? [],
   }
 }
 

@@ -2,9 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '../lib/cn'
-import { ApiError } from '../api/client'
 import { fetchAllActiveKitchens, type Kitchen } from '../api/organisation'
-import { fetchMeals, type Meal } from '../api/menu'
+import { fetchCategories, fetchMeals, type Meal, type MenuCategory } from '../api/menu'
 import {
   createDiscountRule,
   deleteDiscountRule,
@@ -34,22 +33,44 @@ import { PageLoading } from '../components/patterns/PageLoading'
 import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input, Select } from '../components/ui'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 12
 
 const SCOPE_OPTIONS: Array<{ value: DiscountScopeType | 'all'; label: string }> = [
   { value: 'all', label: 'All' },
+  { value: 'category_type', label: 'All food' },
+  { value: 'category', label: 'Food category' },
   { value: 'meal', label: 'Meal' },
 ]
 
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
+/** What a new rule can apply to. Drinks and snacks are never discounted. */
+type AppliesTo = 'category_type' | 'category' | 'meal'
+
+const APPLIES_TO_OPTIONS: Array<{ value: AppliesTo; label: string }> = [
+  { value: 'category_type', label: 'All food (rice, soup, swallow…)' },
+  { value: 'category', label: 'One food category' },
+  { value: 'meal', label: 'One meal' },
+]
+
+function scopeTypeLabel(scope: DiscountScopeType) {
+  switch (scope) {
+    case 'category_type':
+      return 'All food'
+    case 'category':
+    case 'kitchen_category':
+      return 'Food category'
+    case 'meal':
+      return 'Meal'
+    default:
+      return scope.replaceAll('_', ' ')
+  }
 }
 
 function scopeLabel(rule: DiscountRule) {
   switch (rule.scope_type) {
+    case 'category_type':
+      return rule.kitchen_name ? `Every food meal · ${rule.kitchen_name}` : 'Every food meal'
     case 'global':
       return 'All kitchens'
     case 'kitchen':
@@ -91,7 +112,7 @@ type RuleForm = {
 }
 
 const emptyRuleForm = (): RuleForm => ({
-  scope_type: 'meal',
+  scope_type: 'category_type',
   kitchen_uuid: '',
   category_uuid: '',
   meal_uuid: '',
@@ -136,6 +157,7 @@ export function PricingPage() {
   const [mealSearch, setMealSearch] = useState('')
   const [debouncedMealSearch, setDebouncedMealSearch] = useState('')
   const [selectedMeal, setSelectedMeal] = useState<Meal | null>(null)
+  const [foodCategories, setFoodCategories] = useState<MenuCategory[]>([])
   const [limit, setLimit] = useState(1)
   const [limitDraft, setLimitDraft] = useState(1)
   const [savingSettings, setSavingSettings] = useState(false)
@@ -209,7 +231,13 @@ export function PricingPage() {
       perPage: 40,
     })
       .then((result) => {
-        if (!cancelled) setMeals(result.items)
+        if (!cancelled) {
+          setMeals(
+            result.items.filter(
+              (meal) => !meal.category_type || meal.category_type === 'food',
+            ),
+          )
+        }
       })
       .catch(() => {
         if (!cancelled) setMeals([])
@@ -225,6 +253,27 @@ export function PricingPage() {
     kitchens,
     debouncedMealSearch,
   ])
+
+  useEffect(() => {
+    if (!drawerOpen || editingRule || form.scope_type !== 'category') {
+      return
+    }
+    const kitchenUuid = form.kitchen_uuid || kitchens[0]?.id
+    if (!kitchenUuid) return
+    let cancelled = false
+    void fetchCategories({ kitchen_uuid: kitchenUuid, active_only: true, perPage: 100 })
+      .then((result) => {
+        if (!cancelled) {
+          setFoodCategories(result.items.filter((c) => (c.type ?? 'food') === 'food'))
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFoodCategories([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [drawerOpen, editingRule, form.scope_type, form.kitchen_uuid, kitchens])
 
   function bumpLimit(delta: number) {
     setLimitDraft((current) => Math.min(10, Math.max(1, current + delta)))
@@ -308,7 +357,11 @@ export function PricingPage() {
 
     if (editingRule) return true
 
-    if (!form.meal_uuid) {
+    if (form.scope_type === 'category' && !form.category_uuid) {
+      toast.error('Pick a food category')
+      return false
+    }
+    if (form.scope_type === 'meal' && !form.meal_uuid) {
       toast.error('Pick a meal')
       return false
     }
@@ -351,9 +404,18 @@ export function PricingPage() {
         })
         toast.success('Discount rule updated')
       } else {
+        const scopePayload =
+          form.scope_type === 'category_type'
+            ? {
+                scope_type: 'category_type' as const,
+                category_type: 'food' as const,
+                kitchen_uuid: form.kitchen_uuid || undefined,
+              }
+            : form.scope_type === 'category'
+              ? { scope_type: 'category' as const, category_uuid: form.category_uuid }
+              : { scope_type: 'meal' as const, meal_uuid: form.meal_uuid }
         await createDiscountRule({
-          scope_type: 'meal',
-          meal_uuid: form.meal_uuid,
+          ...scopePayload,
           ...discountPayload,
           effective_from: fromLocalInput(form.effective_from),
           effective_to: form.effective_to
@@ -424,7 +486,7 @@ export function PricingPage() {
         cell: (rule) => (
           <div>
             <p className="font-medium text-ink capitalize">
-              {rule.scope_type.replaceAll('_', ' ')}
+              {scopeTypeLabel(rule.scope_type)}
             </p>
             <p className="text-xs text-ink-muted">{scopeLabel(rule)}</p>
           </div>
@@ -629,8 +691,8 @@ export function PricingPage() {
         title={editingRule ? 'Edit discount' : 'New discount'}
         description={
           editingRule
-            ? 'Meal stays fixed. Update discount, end date, or status.'
-            : 'Pick the meal staff can discount. Flat or percent applies per discounted unit.'
+            ? 'What it applies to stays fixed. Update discount, end date, or status.'
+            : 'Staff discounts apply to food only. Drinks and snacks are always full price.'
         }
         onClose={closeDrawer}
       >
@@ -638,7 +700,7 @@ export function PricingPage() {
           {editingRule ? (
             <div className="rounded-xl border border-border bg-canvas/60 px-3.5 py-3">
               <p className="text-xs font-medium uppercase tracking-wide text-ink-muted">
-                Meal
+                {scopeTypeLabel(editingRule.scope_type)}
               </p>
               <p className="mt-1 text-sm font-semibold capitalize text-ink">
                 {scopeLabel(editingRule)}
@@ -662,7 +724,6 @@ export function PricingPage() {
                   setDebouncedMealSearch('')
                   setForm((current) => ({
                     ...current,
-                    scope_type: 'meal',
                     kitchen_uuid: value,
                     category_uuid: '',
                     meal_uuid: '',
@@ -671,26 +732,60 @@ export function PricingPage() {
                 fullWidth
               />
               <Select
-                label="Discount meal"
-                value={form.meal_uuid}
-                options={mealOptions}
-                searchable
-                searchPlaceholder="Search meals…"
-                emptyMessage="No meals match"
-                onSearchChange={setMealSearch}
-                onChange={(value) => {
-                  const meal =
-                    meals.find((item) => item.id === value) ??
-                    (selectedMeal?.id === value ? selectedMeal : null)
-                  setSelectedMeal(meal)
+                label="Applies to"
+                value={form.scope_type}
+                options={APPLIES_TO_OPTIONS}
+                onChange={(value) =>
                   setForm((current) => ({
                     ...current,
-                    scope_type: 'meal',
-                    meal_uuid: value,
+                    scope_type: value as AppliesTo,
+                    category_uuid: '',
+                    meal_uuid: '',
                   }))
-                }}
+                }
                 fullWidth
               />
+              {form.scope_type === 'category_type' ? (
+                <p className="rounded-xl border border-border bg-canvas/60 px-3.5 py-3 text-xs text-ink-muted">
+                  Covers every category marked Food, including ones you add later.
+                  A rule for one category or meal takes priority over this one.
+                </p>
+              ) : null}
+              {form.scope_type === 'category' ? (
+                <Select
+                  label="Food category"
+                  value={form.category_uuid}
+                  options={foodCategories.map((c) => ({ value: c.id, label: c.name }))}
+                  placeholder="Pick a category"
+                  emptyMessage="No food categories. Set a category's type to Food on the Menu page."
+                  onChange={(value) =>
+                    setForm((current) => ({ ...current, category_uuid: value }))
+                  }
+                  fullWidth
+                />
+              ) : null}
+              {form.scope_type === 'meal' ? (
+                <Select
+                  label="Discount meal"
+                  value={form.meal_uuid}
+                  options={mealOptions}
+                  searchable
+                  searchPlaceholder="Search meals…"
+                  emptyMessage="No meals match"
+                  onSearchChange={setMealSearch}
+                  onChange={(value) => {
+                    const meal =
+                      meals.find((item) => item.id === value) ??
+                      (selectedMeal?.id === value ? selectedMeal : null)
+                    setSelectedMeal(meal)
+                    setForm((current) => ({
+                      ...current,
+                      meal_uuid: value,
+                    }))
+                  }}
+                  fullWidth
+                />
+              ) : null}
             </>
           )}
           <Select

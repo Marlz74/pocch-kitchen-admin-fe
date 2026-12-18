@@ -3,6 +3,8 @@ import { mapPageMeta, type Paginated } from './pagination'
 
 export type OrderItem = {
   meal_name: string
+  /** food, drink or snack. Only food goes to the kitchen. */
+  category_type?: string | null
   unit_base_price_kobo?: number
   discount_bps?: number
   discount_percent?: number
@@ -47,6 +49,9 @@ export type Order = {
   payment_declared_at?: string | null
   payment_verified_at?: string | null
   payment_verified_by_name?: string | null
+  cancelled_at?: string | null
+  cancellation_reason?: string | null
+  cancelled_by_name?: string | null
   refund?: {
     id: string
     amount_kobo: number
@@ -68,8 +73,20 @@ export type Order = {
   discount_kobo?: number
   total_kobo: number
   notes: string | null
+  delivery_location_name?: string | null
+  /** Longest prep time among the order's meals, in minutes. */
+  prep_minutes?: number | null
+  /** When the kitchen clock started (payment confirmed). */
+  preparing_at?: string | null
+  /** preparing_at + prep_minutes. */
+  ready_by?: string | null
+  ready_at?: string | null
+  kitchen_printed_at?: string | null
+  kitchen_print_count?: number
   ordered_at: string
   completed_at: string | null
+  /** False when the order has no food: the counter hands it over. */
+  needs_kitchen?: boolean
   items: OrderItem[]
 }
 
@@ -119,6 +136,8 @@ export async function fetchOrders(params: {
   search?: string
   /** Y-m-d — board Completed column (today only) */
   completed_on?: string
+  /** Paid orders whose kitchen ticket hasn't printed yet. */
+  unprinted?: boolean
   page?: number
   perPage?: number
 }): Promise<Paginated<Order>> {
@@ -130,6 +149,47 @@ export async function fetchOrders(params: {
     channel: params.channel,
     search: params.search,
     completed_on: params.completed_on,
+    unprinted: params.unprinted ? 1 : undefined,
+    page: params.page,
+    per_page: perPage,
+  })
+  return {
+    items: data,
+    meta: mapPageMeta(meta, data.length, perPage),
+  }
+}
+
+/** Category types the kitchen cooks. Keep in step with the server. */
+export const KITCHEN_CATEGORY_TYPES = ['food']
+
+export function goesToKitchen(item: OrderItem): boolean {
+  return KITCHEN_CATEGORY_TYPES.includes(item.category_type ?? 'food')
+}
+
+/**
+ * The order as the kitchen sees it: its food lines only, or null when it
+ * has no food at all (the counter hands those over).
+ */
+export function kitchenView(order: Order): Order | null {
+  if (order.needs_kitchen === false) return null
+  const items = order.items.filter(goesToKitchen)
+  if (items.length === 0) return null
+  return items.length === order.items.length ? order : { ...order, items }
+}
+
+/** The Kitchen screen's own list: food orders, food lines only. */
+export async function fetchKitchenOrders(params: {
+  kitchen_uuid: string
+  status?: 'pending' | 'preparing' | 'ready'
+  unprinted?: boolean
+  page?: number
+  perPage?: number
+}): Promise<Paginated<Order>> {
+  const perPage = params.perPage ?? 50
+  const { data, meta } = await apiGet<Order[]>('/kitchen-screen/orders', {
+    kitchen_uuid: params.kitchen_uuid,
+    status: params.status,
+    unprinted: params.unprinted ? 1 : undefined,
     page: params.page,
     per_page: perPage,
   })
@@ -190,8 +250,12 @@ export async function lookupStaff(params: {
 export async function updateOrderStatus(
   id: string,
   status: string,
+  reason?: string,
 ): Promise<Order> {
-  const { data } = await apiPost<Order>(`/orders/${id}/status`, { status })
+  const { data } = await apiPost<Order>(
+    `/orders/${id}/status`,
+    reason ? { status, reason } : { status },
+  )
   return data
 }
 
@@ -205,7 +269,11 @@ export async function fetchOrder(id: string): Promise<Order> {
   return data
 }
 
-export async function verifyOrderPayment(reference: string): Promise<{
+/**
+ * Admin confirms by hand that a staff pack bank transfer reached the kitchen
+ * account. Order transfers are confirmed with confirmBankTransferPayment.
+ */
+export async function confirmPackPayment(reference: string): Promise<{
   payment: OrderPayment
   order: Order | null
 }> {
@@ -213,5 +281,30 @@ export async function verifyOrderPayment(reference: string): Promise<{
     payment: OrderPayment
     order: Order | null
   }>(`/payments/${encodeURIComponent(reference)}/verify`)
+  return data
+}
+
+/**
+ * Claim the kitchen ticket for an order. The server says `print: true` only
+ * once per order (or on reprint), so several open screens print it once.
+ */
+export type KitchenTicketClaim = {
+  /** The browser should print the ticket (kitchens without a print agent). */
+  print: boolean
+  /** First time this order reached the kitchen screen: sound and highlight. */
+  alert: boolean
+  /** Who puts the ticket on paper for this kitchen. */
+  printed_by: 'agent' | 'browser'
+  order: Order
+}
+
+export async function claimKitchenTicket(
+  id: string,
+  reprint = false,
+): Promise<KitchenTicketClaim> {
+  const { data } = await apiPost<KitchenTicketClaim>(
+    `/orders/${id}/kitchen-ticket`,
+    reprint ? { reprint: true } : {},
+  )
   return data
 }

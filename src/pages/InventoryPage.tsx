@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
-import { ApiError } from '../api/client'
 import { fetchMeals, type Meal } from '../api/menu'
 import {
   addStock,
@@ -26,17 +25,12 @@ import { Pagination } from '../components/patterns/Pagination'
 import { ListPageSkeleton } from '../components/patterns/pageSkeletons'
 import { Badge, Button, Input, Select, Switch } from '../components/ui'
 import { useWorkspaceScope } from '../context/WorkspaceScope'
+import { errorMessage } from '../lib/errors'
 
 const PAGE_SIZE = 12
 const MOVEMENT_PAGE_SIZE = 12
 /** Hidden default — unit is display-only and not shown in the form. */
 const DEFAULT_UNIT = 'portion'
-
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof ApiError) return error.message
-  if (error instanceof Error) return error.message
-  return fallback
-}
 
 type ItemForm = {
   kitchen_uuid: string
@@ -117,7 +111,7 @@ export function InventoryPage() {
     setPage(1)
   }, [kitchenUuid])
 
-  async function loadItems() {
+  const loadItems = useCallback(async () => {
     setLoading(true)
     try {
       const result = await fetchStockItems({
@@ -136,11 +130,11 @@ export function InventoryPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [page, debouncedQuery, kitchenUuid, lowStockOnly])
 
   useEffect(() => {
     void loadItems()
-  }, [page, debouncedQuery, kitchenUuid, lowStockOnly])
+  }, [loadItems])
 
   useEffect(() => {
     const scopedKitchen = form.kitchen_uuid || kitchenUuid || ''
